@@ -20,6 +20,17 @@ struct ControllerPage: SettingsContent {
     }
 }
 
+/// Answers a button press that cannot connect the controller.
+struct SyncHint: View {
+    var body: some View {
+        Label("The controller is looking for its console. Hold SYNC to connect it to this Mac.",
+              systemImage: "exclamationmark.circle.fill")
+            .font(.callout)
+            .foregroundStyle(.orange)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 private struct ConnectionRow: View {
     let model: AppModel
     @Environment(LiveInput.self) private var live
@@ -40,6 +51,7 @@ private struct ConnectionRow: View {
                 if model.phase != .idle, model.phase != .waiting, !model.isConnected { ProgressView().controlSize(.small) }
                 Button(model.phase == .idle ? "Connect" : model.phase.actionTitle, action: model.toggleConnection)
             }
+            if model.needsSync { SyncHint() }
             if !model.isConnected, let error = model.connectionError {
                 Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
             }

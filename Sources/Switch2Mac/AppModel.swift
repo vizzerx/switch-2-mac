@@ -117,6 +117,9 @@ final class AppModel {
         banner.show(isAutomatic ? "Automatic" : activeProfileName, detail: isAutomatic ? activeProfileName : nil)
     }
 
+    /// Set after a button press that only called the console.
+    private(set) var needsSync = false
+
     var isConnected: Bool { if case .connected = phase { true } else { false } }
 
     func disconnect() { link.disconnect() }
@@ -139,6 +142,7 @@ final class AppModel {
         case .phase(let phase):
             self.phase = phase
             dsu.setConnected(isConnected)
+            if isConnected || phase == .idle { needsSync = false }
             if isConnected {
                 connectionError = nil
             } else {
@@ -151,6 +155,9 @@ final class AppModel {
             if let message { notify("Not connected", message) }
         case .notice(let message):
             notify("Controller", message)
+        case .needsSync:
+            needsSync = true
+            notify("Hold SYNC on the controller", "It is looking for its console. SYNC connects it to this Mac.")
         case .foundInputCharacteristic(let uuid):
             update { $0.inputCharacteristic = uuid }
         case .calibrated:

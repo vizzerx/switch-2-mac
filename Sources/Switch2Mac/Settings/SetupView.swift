@@ -21,6 +21,7 @@ struct SetupView: View {
                 controller
             }
             .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 14))
+            if model.needsSync { SyncHint() }
             HStack {
                 Text("You can come back here from Settings › General.").font(.callout).foregroundStyle(.secondary)
                 Spacer()

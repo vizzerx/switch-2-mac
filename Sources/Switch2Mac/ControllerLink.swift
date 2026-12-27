@@ -18,6 +18,8 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         /// Why there is no connection, or nil once that no longer holds.
         case problem(String?)
         case notice(String)
+        /// The controller answers only its console until SYNC is held.
+        case needsSync
         /// A probe found the characteristic to use next time.
         case foundInputCharacteristic(String)
         case calibrated
@@ -548,7 +550,7 @@ extension ControllerLink: CBCentralManagerDelegate {
             hasExplainedPairing = true
             Log.info("The controller is calling its console: "
                 + (manufacturer?.map { String(format: "%02x", $0) }.joined() ?? ""))
-            onEvent(.notice("To connect it to this Mac, hold its small SYNC button."))
+            onEvent(.needsSync)
         }
         guard phase == .waiting, !isWatchingForPairing else { return }
         isWatchingForPairing = true
