@@ -42,7 +42,7 @@ final class AppModel {
     @ObservationIgnored private var link: ControllerLink!
     @ObservationIgnored private var store: ConfigurationStore
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
-    @ObservationIgnored private let banner = ProfileBanner()
+    @ObservationIgnored private let banner = ScreenBanner()
     /// One warning per discharge, not one each time the level flickers.
     @ObservationIgnored private var hasWarnedOfLowBattery = false
     @ObservationIgnored private var frontmostIdentifiers: [String] = []
@@ -157,7 +157,7 @@ final class AppModel {
             notify("Controller", message)
         case .needsSync:
             needsSync = true
-            notify("Hold SYNC on the controller", "It is looking for its console. SYNC connects it to this Mac.")
+            banner.show("Hold SYNC on the controller", detail: "Other buttons only call the console.", isWarning: true)
         case .foundInputCharacteristic(let uuid):
             update { $0.inputCharacteristic = uuid }
         case .calibrated:

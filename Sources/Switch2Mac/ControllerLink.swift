@@ -46,6 +46,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         static let longestPause: TimeInterval = 30
         /// How long to look out for the SYNC button after another button.
         static let pairing: TimeInterval = 30
+        static let consoleCallPause: TimeInterval = 5
         /// First attempts often time out although the next one works.
         static let firstAttempts = 3
     }
@@ -65,8 +66,8 @@ final class ControllerLink: NSObject, @unchecked Sendable {
     private var wantsConnection = false
     private var hasStreamed = false
     private var attempts = 0
-    /// Set once the user was told that this takes the SYNC button.
-    private var hasExplainedPairing = false
+    /// When the controller last called its console. A pause means a new button press.
+    private var lastConsoleCall = Date.distantPast
     private var deadline = Date.distantPast
     private var isAutomatic = false
     private var pinnedAddress: String?
@@ -130,7 +131,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
             guard !wantsConnection else { return }
             wantsConnection = true
             hasStreamed = false
-            hasExplainedPairing = false
+            lastConsoleCall = .distantPast
             attempts = 0
             deadline = Date(timeIntervalSinceNow: Timing.firstSearch)
             setPhase(isAutomatic ? .waiting : .searching)
@@ -351,7 +352,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         }
         if hasStreamed { onEvent(.notice("Reconnected to \(peripheralName).")) }
         hasStreamed = true
-        hasExplainedPairing = false
+        lastConsoleCall = .distantPast
         attempts = 0
         Log.info("Connected to \(peripheralName)")
         setPhase(.connected(name: peripheralName, identifier: peripheral?.identifier.uuidString.lowercased() ?? ""))
@@ -546,8 +547,9 @@ extension ControllerLink: CBCentralManagerDelegate {
 
     /// Connecting now would only time out, and block the SYNC button meanwhile.
     private func explainPairing(_ manufacturer: Data?) {
-        if !hasExplainedPairing {
-            hasExplainedPairing = true
+        let isNewPress = Date().timeIntervalSince(lastConsoleCall) > Timing.consoleCallPause
+        lastConsoleCall = Date()
+        if isNewPress {
             Log.info("The controller is calling its console: "
                 + (manufacturer?.map { String(format: "%02x", $0) }.joined() ?? ""))
             onEvent(.needsSync)

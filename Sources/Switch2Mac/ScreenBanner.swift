@@ -1,16 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// Shows the chosen layout over the game for a moment, without taking the focus.
+/// Shows a message over the game for a moment, without taking the focus.
 @MainActor
-final class ProfileBanner {
+final class ScreenBanner {
     private var panel: NSPanel?
     private var hiding: Task<Void, Never>?
 
-    func show(_ title: String, detail: String?) {
+    /// `isWarning` makes it orange and leaves it up long enough to act on.
+    func show(_ title: String, detail: String?, isWarning: Bool = false) {
         let panel = panel ?? makePanel()
         self.panel = panel
-        let host = NSHostingView(rootView: BannerView(title: title, detail: detail))
+        let host = NSHostingView(rootView: BannerView(title: title, detail: detail, isWarning: isWarning))
         panel.contentView = host
         let size = host.fittingSize
         let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
@@ -28,7 +29,7 @@ final class ProfileBanner {
 
         hiding?.cancel()
         hiding = Task {
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(isWarning ? 5 : 1.5))
             guard !Task.isCancelled else { return }
             await NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.25
@@ -57,10 +58,12 @@ final class ProfileBanner {
 private struct BannerView: View {
     let title: String
     let detail: String?
+    let isWarning: Bool
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "gamecontroller.fill").font(.title2).foregroundStyle(.secondary)
+            Image(systemName: "gamecontroller.fill").font(.title2)
+                .foregroundStyle(isWarning ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.headline)
                 if let detail { Text(detail).font(.callout).foregroundStyle(.secondary) }
@@ -70,7 +73,13 @@ private struct BannerView: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
         .background(.regularMaterial, in: .capsule)
-        .overlay { Capsule().strokeBorder(.quaternary) }
+        .overlay {
+            if isWarning {
+                Capsule().strokeBorder(.orange, lineWidth: 2)
+            } else {
+                Capsule().strokeBorder(.quaternary)
+            }
+        }
         .fixedSize()
         .padding(4)
     }
