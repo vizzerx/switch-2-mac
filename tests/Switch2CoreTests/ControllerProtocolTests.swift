@@ -19,6 +19,32 @@ import Testing
         #expect(ControllerCommand.parseSPIReply([0x02]) == nil)
     }
 
+    // Example requests and responses from commands.md in switch2_controller_research
+    @Test func featureCommands() {
+        #expect(ControllerCommand.features(.setMask, 0x2F) == hex("0c91010200040000 2f000000"))
+        #expect(ControllerCommand.features(.enable, 0x2F) == hex("0c91010400040000 2f000000"))
+        #expect(ControllerCommand.parseFeatureReply(hex("0c01010410780000 00000000")) == .enable)
+        #expect(ControllerCommand.parseFeatureReply(hex("0901010410780000 00000000")) == nil)
+    }
+
+    @Test func power() {
+        #expect(PowerInfo(reportByte: 0b0010_0100) == PowerInfo(level: 9))
+        #expect(PowerInfo(reportByte: 0b0001_0111) == PowerInfo(level: 5, isPluggedIn: true, isCharging: true))
+        #expect(PowerInfo(reportByte: 0b0010_1000) == nil, "level 10 does not exist")
+        #expect([0, 1, 5, 9].map { PowerInfo(level: $0).percent } == [0, 10, 60, 100])
+        #expect(PowerInfo(level: 1).isLow && !PowerInfo(level: 1, isPluggedIn: true).isLow && !PowerInfo(level: 2).isLow)
+        #expect([0, 4, 9].map { PowerInfo(level: $0).dsuValue } == [1, 3, 5])
+        #expect(PowerInfo(level: 9, isPluggedIn: true).dsuValue == 0xEF)
+    }
+
+    /// The block at 0x13040 quoted in memory_layout.md.
+    @Test func gyroBias() throws {
+        let bias = try #require(GyroBias(factoryBlock: hex("3BE0D341 C6606ABC 4DD7A2BB 711EDD37")))
+        #expect(abs(bias.x + 0.819) < 0.001 && abs(bias.y + 0.285) < 0.001 && abs(bias.z) < 0.002)
+        #expect(GyroBias(factoryBlock: [UInt8](repeating: 0xFF, count: 16)) == nil)
+        #expect(GyroBias(factoryBlock: [0]) == nil)
+    }
+
     @Test func advertisements() {
         func matches(_ data: String?, _ name: String? = nil) -> Bool {
             ControllerIdentity.matches(manufacturerData: data.map { Data(hex($0)) }, name: name)

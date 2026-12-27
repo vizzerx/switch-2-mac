@@ -32,6 +32,11 @@ private struct ConnectionRow: View {
                     if let detail { Text(detail).font(.callout).foregroundStyle(.secondary).monospacedDigit() }
                 }
                 Spacer()
+                if let power = model.power {
+                    Label(power.summary, systemImage: power.symbol)
+                        .foregroundStyle(power.isLow ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .accessibilityLabel("Battery \(power.summary)")
+                }
                 if model.phase != .idle, model.phase != .waiting, !model.isConnected { ProgressView().controlSize(.small) }
                 Button(model.phase == .idle ? "Connect" : model.phase.actionTitle, action: model.toggleConnection)
             }
@@ -187,6 +192,8 @@ struct GeneralPage: SettingsContent {
     var body: some SettingsContent {
         SettingsSection(footer: "Automatic switches to a profile while one of its apps is in front.") {
             ProfileModeRow(model: model).indexed("Layout in Use", tags: ["profile", "automatic"])
+            ShortcutRow(model: model)
+                .indexed("Hold to Switch Profile", tags: ["shortcut", "button", "next", "cycle"])
             LoginRow(model: model).indexed("Open at Login", tags: ["startup", "launch"])
         }
         SettingsSection("Permissions") {
@@ -226,6 +233,32 @@ private struct ProfileModeRow: View {
             Text(Configuration.defaultLayoutName).tag(ProfileMode.defaultLayout)
             ForEach(model.configuration.profiles) { Text($0.name).tag(ProfileMode.profile($0.id)) }
         }
+    }
+}
+
+private struct ShortcutRow: View {
+    let model: AppModel
+    private static let buttons: [PadButton] = [.c, .gl, .gr, .capture, .home]
+
+    var body: some View {
+        Picker(selection: Binding { model.configuration.nextProfileButton } set: { button in
+            model.update { $0.nextProfileButton = button }
+        }) {
+            Text("Off").tag(PadButton?.none)
+            Divider()
+            ForEach(choices, id: \.self) { Text(PadInput.button($0).title).tag(PadButton?.some($0)) }
+        } label: {
+            Text("Hold to switch profile")
+            Text("Hold the button for half a second for the next layout. A key set for it is sent when you let go sooner.")
+        }
+    }
+
+    /// The settings file accepts any button.
+    private var choices: [PadButton] {
+        guard let current = model.configuration.nextProfileButton, !Self.buttons.contains(current) else {
+            return Self.buttons
+        }
+        return Self.buttons + [current]
     }
 }
 
@@ -310,6 +343,33 @@ struct AnalogOutputPage: SettingsContent {
         SettingsSection(footer: "Emulators such as Dolphin, Cemu and Ryujinx can read the sticks as true "
             + "analog input through a DSU (cemuhook) client.") {
             DSURows(model: model).indexed("DSU Server", tags: ["cemuhook", "port", "address", "udp"])
+        }
+        SettingsSection(footer: "Experimental. Uses more of the controller's battery. Leave it off if no game needs it.") {
+            MotionRow(model: model).indexed("Motion", tags: ["gyro", "gyroscope", "accelerometer", "tilt"])
+        }
+    }
+}
+
+private struct MotionRow: View {
+    let model: AppModel
+
+    var body: some View {
+        Toggle(isOn: Binding { model.configuration.sendsMotion } set: { enabled in
+            model.update { $0.sendsMotion = enabled }
+        }) {
+            Text("Send motion")
+            Text("Gives emulators the gyroscope and accelerometer.")
+        }
+        .disabled(!model.configuration.dsu.isEnabled)
+        if model.configuration.sendsMotion, model.isConnected {
+            LabeledContent("Motion status") {
+                switch model.motion {
+                case .off: Text("Off")
+                case .starting: Text("Starting…")
+                case .streaming: Text("Working")
+                case .failed(let reason): Text(reason).foregroundStyle(.red)
+                }
+            }
         }
     }
 }

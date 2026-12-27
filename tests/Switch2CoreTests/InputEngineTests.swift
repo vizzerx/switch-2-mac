@@ -1,4 +1,5 @@
 import CoreGraphics
+import os
 import Testing
 @testable import Switch2Core
 
@@ -145,6 +146,61 @@ import Testing
         }
         #expect(AxisCalibration().value(2048) == 0)
         #expect(AxisCalibration().value(0) == -1)
+    }
+}
+
+@Suite struct ShortcutTests {
+    let output = RecordingOutput()
+    let count = OSAllocatedUnfairLock(initialState: 0)
+    let engine: InputEngine
+
+    init() {
+        engine = InputEngine(
+            layout: Configuration.standard.defaultLayout.resolved(), output: output, holdDuration: 0.2
+        )
+        engine.setShortcut(.gl) { [count] in count.withLock { $0 += 1 } }
+    }
+
+    private func wait(_ milliseconds: Int) async throws { try await Task.sleep(for: .milliseconds(milliseconds)) }
+
+    @Test func holdingRunsTheActionOnceAndSendsNoKey() async throws {
+        engine.process(report(.gl))
+        try await wait(400)
+        engine.process(report(.gl))
+        engine.process(report())
+        try await wait(300)
+        #expect(count.withLock { $0 } == 1)
+        #expect(output.take() == [])
+    }
+
+    @Test func tappingSendsTheKey() async throws {
+        engine.process(report(.gl))
+        #expect(output.take() == [])
+        engine.process(report())
+        #expect(output.take() == ["+9"])
+        try await wait(400)  // no further report arrives
+        #expect(output.take() == ["-9"])
+        #expect(count.withLock { $0 } == 0)
+    }
+
+    @Test func otherButtonsAreNotDelayed() {
+        engine.process(report(.gl, .a))
+        engine.process(report(.gl))
+        #expect(output.take() == ["+z", "-z"])
+    }
+
+    @Test func disconnectingCancelsTheHold() async throws {
+        engine.process(report(.gl))
+        engine.reset()
+        try await wait(400)
+        #expect(count.withLock { $0 } == 0)
+        #expect(output.take() == [])
+    }
+
+    @Test func withoutShortcutTheKeyIsHeld() {
+        engine.setShortcut(nil) {}
+        engine.process(report(.gl))
+        #expect(output.take() == ["+9"])
     }
 }
 

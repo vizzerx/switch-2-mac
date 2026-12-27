@@ -65,6 +65,10 @@ public struct Configuration: Equatable, Sendable {
     public var controllerAddress: String?
     /// Whether to wait for the controller all the time instead of on request.
     public var connectsAutomatically = true
+    /// Whether DSU clients get the gyroscope and accelerometer.
+    public var sendsMotion = false
+    /// Held to switch to the next profile, or nil for no shortcut.
+    public var nextProfileButton: PadButton? = .c
 
     static let automaticName = "auto"
     public static let defaultLayoutName = "Default"
@@ -98,6 +102,13 @@ public struct Configuration: Equatable, Sendable {
         case .defaultLayout: nil
         case .profile(let id): profiles.first { $0.id == id }
         }
+    }
+
+    /// The mode after the current one: automatic, default, each profile, and around again.
+    public var nextMode: ProfileMode {
+        let modes = [.automatic, .defaultLayout] + profiles.map { ProfileMode.profile($0.id) }
+        let current = modes.firstIndex(of: mode) ?? modes.count - 1
+        return modes[(current + 1) % modes.count]
     }
 
     public func resolvedLayout(for profile: Profile?) -> ResolvedLayout {
@@ -161,6 +172,25 @@ extension Configuration {
                 result.configuration.dsu.port = UInt16(port.rounded())
             } else {
                 warnings.append("DSU port \(value) is out of range; using \(DSU.defaultPort).")
+            }
+        }
+
+        if let motion = dsu["motion"] {
+            if let motion = boolean(motion) {
+                result.configuration.sendsMotion = motion
+            } else {
+                warnings.append("“dsu.motion” must be true or false; using false.")
+            }
+        }
+
+        switch try object("shortcuts", in: json)["next_profile"] {
+        case nil: break
+        case is NSNull: result.configuration.nextProfileButton = nil
+        case let value:
+            if let button = (value as? String).flatMap(PadButton.init) {
+                result.configuration.nextProfileButton = button
+            } else {
+                warnings.append("“shortcuts.next_profile” must be a button name or null; using C.")
             }
         }
 
@@ -317,7 +347,12 @@ extension Configuration {
         dsuJSON["enabled"] = dsu.isEnabled
         dsuJSON["host"] = dsu.host
         dsuJSON["port"] = Int(dsu.port)
+        dsuJSON["motion"] = sendsMotion
         json["dsu"] = dsuJSON
+
+        var shortcuts = json["shortcuts"] as? Object ?? [:]
+        shortcuts["next_profile"] = nextProfileButton?.rawValue ?? NSNull()
+        json["shortcuts"] = shortcuts
 
         var ble = json["ble"] as? Object ?? [:]
         ble["input_char"] = inputCharacteristic ?? NSNull()
@@ -338,6 +373,46 @@ extension Configuration {
         case .defaultLayout: Self.defaultLayoutName
         case .profile(let id): profiles.first { $0.id == id }?.name ?? Self.automaticName
         }
+    }
+
+    // MARK: Profile files
+
+    /// One profile as a file to share. It holds every key, also those that come
+    /// from the default layout, because the reader's default may differ.
+    public func exportProfile(_ profile: Profile) throws -> Data {
+        var layout = KeyLayout(
+            threshold: profile.layout.threshold ?? defaultLayout.threshold ?? KeyLayout.defaultThreshold
+        )
+        let resolved = resolvedLayout(for: profile)
+        for input in PadInput.allCases {
+            layout.bindings[input] = resolved.key(for: input).map(KeyBinding.key) ?? KeyBinding.unmapped
+        }
+        var json = Self.json(for: layout)
+        json["name"] = profile.name
+        json["match"] = profile.match
+        return try JSONSerialization.data(
+            withJSONObject: json, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        )
+    }
+
+    /// Reads a file made by `exportProfile`, under a name that is still free.
+    /// `fallbackName` is for files without one.
+    public func importProfile(_ data: Data, fallbackName: String) throws -> (profile: Profile, warnings: [String]) {
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? Object else {
+            throw ConfigurationError("This is not a profile file.")
+        }
+        guard json["profiles"] == nil else {
+            throw ConfigurationError("This is a whole settings file, not a single profile.")
+        }
+        guard let match = (json["match"] ?? [String]()) as? [String] else {
+            throw ConfigurationError("“match” must be a list of app names or bundle IDs.")
+        }
+        var warnings: [String] = []
+        let layout = try Self.layout(from: json, isBase: false, warnings: &warnings)
+        guard !layout.bindings.isEmpty else { throw ConfigurationError("The file has no keys in it.") }
+        let name = [json["name"] as? String ?? "", fallbackName, "Profile"]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }!
+        return (Profile(name: availableName(name), match: match, layout: layout), warnings)
     }
 
     private static func json(for layout: KeyLayout) -> Object {

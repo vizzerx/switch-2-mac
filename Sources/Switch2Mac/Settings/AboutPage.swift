@@ -31,6 +31,8 @@ struct AboutPage: SettingsContent {
                     url: "https://github.com/kennethreitz/switch2bridge-macos")
             LinkRow(title: "BlueRetro", detail: "darthcloud", url: "https://github.com/darthcloud/BlueRetro")
             LinkRow(title: "cemuhook-protocol", detail: "v1993", url: "https://github.com/v1993/cemuhook-protocol")
+            LinkRow(title: "SDL", detail: "Sam Lantinga and contributors, zlib", url: "https://github.com/libsdl-org/SDL")
+            LinkRow(title: "Dolphin", detail: "Motion axes", url: "https://github.com/dolphin-emu/dolphin")
         }
         SettingsSection(footer: "Not affiliated with or endorsed by Nintendo.") { EmptyView() }
     }

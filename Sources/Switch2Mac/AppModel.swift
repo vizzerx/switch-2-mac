@@ -15,6 +15,9 @@ final class AppModel {
     private(set) var dsuError: String?
     private(set) var isDSURunning = false
     private(set) var isCalibrated = false
+    /// Nil while unknown or not connected.
+    private(set) var power: PowerInfo?
+    private(set) var motion = ControllerLink.MotionState.off
     private(set) var activeProfileID: Profile.ID?
     private(set) var canPostKeys = AXIsProcessTrusted()
     private(set) var bluetoothAccess = Access.current
@@ -39,6 +42,9 @@ final class AppModel {
     @ObservationIgnored private var link: ControllerLink!
     @ObservationIgnored private var store: ConfigurationStore
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
+    @ObservationIgnored private let banner = ProfileBanner()
+    /// One warning per discharge, not one each time the level flickers.
+    @ObservationIgnored private var hasWarnedOfLowBattery = false
     @ObservationIgnored private var frontmostIdentifiers: [String] = []
 
     static let supportFolder = URL.applicationSupportDirectory.appending(path: AppInfo.name)
@@ -65,6 +71,7 @@ final class AppModel {
         observeSystem()
         followFrontmostApp(NSWorkspace.shared.frontmostApplication)
         configureLink()
+        configureShortcut()
         connectIfAutomatic()
     }
 
@@ -95,6 +102,19 @@ final class AppModel {
             inputCharacteristic: configuration.inputCharacteristic,
             automatic: configuration.connectsAutomatically
         )
+        link.setMotion(configuration.sendsMotion && configuration.dsu.isEnabled)
+    }
+
+    private func configureShortcut() {
+        engine.setShortcut(configuration.nextProfileButton) { [weak self] in
+            Task { @MainActor in self?.switchToNextProfile() }
+        }
+    }
+
+    private func switchToNextProfile() {
+        update { $0.mode = $0.nextMode }
+        let isAutomatic = configuration.mode == .automatic
+        banner.show(isAutomatic ? "Automatic" : activeProfileName, detail: isAutomatic ? activeProfileName : nil)
     }
 
     var isConnected: Bool { if case .connected = phase { true } else { false } }
@@ -119,7 +139,13 @@ final class AppModel {
         case .phase(let phase):
             self.phase = phase
             dsu.setConnected(isConnected)
-            if isConnected { connectionError = nil } else { isCalibrated = false }
+            if isConnected {
+                connectionError = nil
+            } else {
+                isCalibrated = false
+                power = nil
+                dsu.setPower(nil)
+            }
         case .problem(let message):
             connectionError = message
             if let message { notify("Not connected", message) }
@@ -129,6 +155,23 @@ final class AppModel {
             update { $0.inputCharacteristic = uuid }
         case .calibrated:
             isCalibrated = true
+        case .power(let power):
+            // May arrive after the disconnect it was sent before
+            guard isConnected else { return }
+            self.power = power
+            dsu.setPower(power)
+            warnOfLowBattery(power)
+        case .motion(let state):
+            motion = state
+        }
+    }
+
+    private func warnOfLowBattery(_ power: PowerInfo) {
+        if power.isLow, !hasWarnedOfLowBattery {
+            hasWarnedOfLowBattery = true
+            notify("Controller battery is low", "About \(power.percent)% left.", identifier: "battery")
+        } else if power.isPluggedIn || power.level >= 3 {
+            hasWarnedOfLowBattery = false
         }
     }
 
@@ -144,6 +187,7 @@ final class AppModel {
         configuration = new
         applyProfile()
         configureLink()
+        configureShortcut()
         if dsuChanged { syncDSU() }
         pendingSave?.cancel()
         pendingSave = Task { [weak self] in
@@ -163,6 +207,7 @@ final class AppModel {
         report(loaded)
         applyProfile()
         configureLink()
+        configureShortcut()
         syncDSU()
     }
 
@@ -323,7 +368,7 @@ final class AppModel {
 
     // MARK: Notifications
 
-    private func notify(_ title: String, _ message: String) {
+    private func notify(_ title: String, _ message: String, identifier: String = "connection") {
         // The menu and settings show the same text, so a refusal costs nothing
         guard Bundle.main.bundleIdentifier != nil, !NSApp.isActive else { return }
         Task {
@@ -332,8 +377,8 @@ final class AppModel {
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = message
-            // One identifier, so a newer state replaces the older one
-            try? await center.add(UNNotificationRequest(identifier: "connection", content: content, trigger: nil))
+            // One identifier per topic, so a newer state replaces the older one
+            try? await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
         }
     }
 }

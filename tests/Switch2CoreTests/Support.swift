@@ -29,7 +29,16 @@ func report(
     return [0, 0, UInt8(bits & 0xFF), UInt8(bits >> 8 & 0xFF), UInt8(bits >> 16)] + pack(lx, ly) + pack(rx, ry)
 }
 
+/// Input report 0x05 with only motion data, in raw units.
+func motionReport(acceleration: (Int16, Int16, Int16), rotation: (Int16, Int16, Int16)) -> [UInt8] {
+    let values = [acceleration.0, acceleration.1, acceleration.2, rotation.0, rotation.1, rotation.2]
+    return [UInt8](repeating: 0, count: 0x30)
+        + values.flatMap { withUnsafeBytes(of: $0.littleEndian, Array.init) } + [0, 0, 0]
+}
+
 extension InputEngine {
+    @discardableResult
+    func processMotion(_ bytes: [UInt8]) -> Bool { bytes.withUnsafeBytes { processMotion($0) } }
     func process(_ bytes: [UInt8]) { bytes.withUnsafeBytes { process($0) } }
 }
 

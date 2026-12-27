@@ -21,6 +21,14 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         /// A probe found the characteristic to use next time.
         case foundInputCharacteristic(String)
         case calibrated
+        /// The battery state changed.
+        case power(PowerInfo)
+        case motion(MotionState)
+    }
+
+    enum MotionState: Equatable, Sendable {
+        case off, starting, streaming
+        case failed(String)
     }
 
     private enum Timing {
@@ -29,6 +37,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         static let connect: TimeInterval = 15
         static let discovery: TimeInterval = 10
         static let probe: TimeInterval = 3
+        static let motionCheck: TimeInterval = 3
         static let commandReply: TimeInterval = 0.8
         static let pauseBetweenAttempts: TimeInterval = 1
         static let longestPause: TimeInterval = 30
@@ -39,6 +48,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
     /// Command channel progress after connecting.
     private enum Setup {
         case none, subscribing, readingLeft, readingRight
+        case readingGyro, selectingFeatures, enablingFeatures
     }
 
     private let engine: InputEngine
@@ -64,6 +74,11 @@ final class ControllerLink: NSObject, @unchecked Sendable {
     private var isProbing = false
     private var setup = Setup.none
     private var calibration = StickCalibration()
+    private var power: PowerInfo?
+    private var wantsMotion = false
+    /// Set while subscribed to the motion reports.
+    private var motion: CBCharacteristic?
+    private var motionTimer: DispatchWorkItem?
 
     /// The current step's timeout. Starting a new step replaces it.
     private var timer: DispatchWorkItem?
@@ -86,6 +101,17 @@ final class ControllerLink: NSObject, @unchecked Sendable {
             pinnedInput = inputCharacteristic
             isAutomatic = automatic
             if isStale { search() }  // the scan reports each device only once
+        }
+    }
+
+    /// Streams the gyroscope and accelerometer to the engine as well.
+    func setMotion(_ enabled: Bool) {
+        queue.async { [self] in
+            guard wantsMotion != enabled else { return }
+            wantsMotion = enabled
+            guard case .connected = phase else { return }
+            // Setup still running gets to the motion part by itself
+            if enabled { if setup == .none { beginSetup() } } else { stopMotion(.off) }
         }
     }
 
@@ -210,6 +236,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
     private func closeSession() {
         timer?.cancel()
         setupTimer?.cancel()
+        motionTimer?.cancel()
         engine.reset()
         if let peripheral {
             peripheral.delegate = nil
@@ -222,6 +249,9 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         isProbing = false
         setup = .none
         calibration = StickCalibration()
+        power = nil
+        if motion != nil { onEvent(.motion(.off)) }
+        motion = nil
     }
 
     private func stop() {
@@ -315,7 +345,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         beginSetup()
     }
 
-    // MARK: Calibration and player light
+    // MARK: Calibration, player light and motion
 
     // Best effort: whatever fails here leaves the nominal stick range in place
     // and the connection up.
@@ -323,7 +353,10 @@ final class ControllerLink: NSObject, @unchecked Sendable {
     private func beginSetup() {
         guard let response = characteristic(ControllerIdentity.responseCharacteristic),
               characteristic(ControllerIdentity.commandCharacteristic) != nil
-        else { return Log.info("No command channel; using the nominal stick range") }
+        else {
+            if wantsMotion { onEvent(.motion(.failed("This controller has no command channel."))) }
+            return Log.info("No command channel; using the nominal stick range")
+        }
         setup = .subscribing
         peripheral?.setNotifyValue(true, for: response)
         setupTimer = schedule(Timing.discovery) { $0.advanceSetup() }
@@ -340,7 +373,6 @@ final class ControllerLink: NSObject, @unchecked Sendable {
             setup = .readingRight
             readBlock(ControllerCommand.rightStickAddress)
         case .readingRight:
-            setup = .none
             if calibration != StickCalibration() {
                 Log.info("Factory stick calibration applied")
                 engine.setCalibration(calibration)
@@ -349,25 +381,93 @@ final class ControllerLink: NSObject, @unchecked Sendable {
                 Log.info("No usable stick calibration; using the nominal range")
             }
             write(ControllerCommand.playerLights(1))
-            if let response = characteristic(ControllerIdentity.responseCharacteristic) {
-                peripheral?.setNotifyValue(false, for: response)
+            guard wantsMotion, motion == nil else { return finishSetup() }
+            onEvent(.motion(.starting))
+            setup = .readingGyro
+            readBlock(ControllerCommand.gyroBiasAddress, length: ControllerCommand.gyroBlockLength)
+        case .readingGyro:
+            setup = .selectingFeatures
+            request(ControllerCommand.features(.setMask, ControllerCommand.consoleFeatures))
+        case .selectingFeatures:
+            setup = .enablingFeatures
+            request(ControllerCommand.features(.enable, ControllerCommand.consoleFeatures))
+        case .enablingFeatures:
+            finishSetup()
+            startMotion()
+        }
+    }
+
+    private func finishSetup() {
+        setup = .none
+        if let response = characteristic(ControllerIdentity.responseCharacteristic) {
+            peripheral?.setNotifyValue(false, for: response)
+        }
+    }
+
+    /// The motion reports come on a second characteristic next to the input. If
+    /// a controller stops the input for it, buttons matter more than motion.
+    private func startMotion() {
+        guard wantsMotion else { return stopMotion(.off) }
+        guard let characteristic = characteristic(ControllerIdentity.motionCharacteristic), characteristic !== input
+        else { return stopMotion(.failed("This controller does not offer motion data.")) }
+        motion = characteristic
+        let before = engine.snapshot
+        peripheral?.setNotifyValue(true, for: characteristic)
+        motionTimer?.cancel()
+        motionTimer = schedule(Timing.motionCheck) { link in
+            let after = link.engine.snapshot
+            let inputs = after.reportCount - before.reportCount, motions = after.motionCount - before.motionCount
+            Log.info("Motion check: \(inputs) input and \(motions) motion reports in \(Int(Timing.motionCheck)) s")
+            if motions == 0 {
+                link.stopMotion(.failed("The controller sent no motion data."))
+            } else if inputs == 0 {
+                link.stopMotion(.failed("The controller stopped sending buttons, so motion was turned off."))
+            } else {
+                link.onEvent(.motion(.streaming))
             }
         }
     }
 
-    private func readBlock(_ address: UInt32) {
-        write(ControllerCommand.spiRead(address: address, length: UInt8(ControllerCommand.stickBlockLength)))
+    private func stopMotion(_ state: MotionState) {
+        motionTimer?.cancel()
+        if let motion { peripheral?.setNotifyValue(false, for: motion) }
+        motion = nil
+        write(ControllerCommand.features(.disable, ControllerCommand.motionFeature))
+        engine.clearMotion()
+        if case .failed(let reason) = state { Log.error("Motion: \(reason)") }
+        onEvent(.motion(state))
+    }
+
+    private func readBlock(_ address: UInt32, length: Int = ControllerCommand.stickBlockLength) {
+        request(ControllerCommand.spiRead(address: address, length: UInt8(length)))
+    }
+
+    /// Sends a command of the setup, which goes on with the reply or without it.
+    private func request(_ command: [UInt8]) {
+        write(command)
         setupTimer = schedule(Timing.commandReply) { $0.advanceSetup() }
     }
 
     private func handleReply(_ data: Data) {
-        guard let reply = ControllerCommand.parseSPIReply(Array(data)) else { return }
+        let bytes = Array(data)
+        if let action = ControllerCommand.parseFeatureReply(bytes) {
+            Log.info("Feature reply: \(bytes.prefix(16).map { String(format: "%02x", $0) }.joined())")
+            switch (setup, action) {
+            case (.selectingFeatures, .setMask), (.enablingFeatures, .enable): return advanceSetup()
+            default: return
+            }
+        }
+        guard let reply = ControllerCommand.parseSPIReply(bytes) else { return }
         // Only the reply echoing the address just asked for counts
         switch (setup, reply.address) {
         case (.readingLeft, ControllerCommand.leftStickAddress):
             if let stick = StickCalibration.Stick(factoryBlock: reply.data) { calibration.left = stick }
         case (.readingRight, ControllerCommand.rightStickAddress):
             if let stick = StickCalibration.Stick(factoryBlock: reply.data) { calibration.right = stick }
+        case (.readingGyro, ControllerCommand.gyroBiasAddress):
+            let bias = GyroBias(factoryBlock: reply.data)
+            Log.info("Gyro bias: \(bias.map { "\($0.x) \($0.y) \($0.z)" } ?? "none")")
+            engine.setGyroBias(bias ?? GyroBias())
         default: return
         }
         advanceSetup()
@@ -493,9 +593,24 @@ extension ControllerLink: CBPeripheralDelegate {
                 beginStreaming()
             }
             data.withUnsafeBytes { engine.process($0) }
+            followPower(data)
+        } else if characteristic === motion {
+            let isFirst = data.withUnsafeBytes { engine.processMotion($0) } && engine.snapshot.motionCount == 1
+            if isFirst { Log.info("First motion report: \(data.map { String(format: "%02x", $0) }.joined())") }
         } else if setup != .none, characteristic.fullUUID == ControllerIdentity.responseCharacteristic {
             handleReply(data)
         }
+    }
+}
+
+private extension ControllerLink {
+    func followPower(_ report: Data) {
+        guard report.count >= InputReport.minimumLength, let input, ControllerIdentity.reportsPower(input.fullUUID),
+              let new = PowerInfo(reportByte: report[report.startIndex + 1]), new != power
+        else { return }
+        if power == nil { Log.info("Battery: level \(new.level) of \(PowerInfo.maximumLevel), plugged in \(new.isPluggedIn), charging \(new.isCharging)") }
+        power = new
+        onEvent(.power(new))
     }
 }
 

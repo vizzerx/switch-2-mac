@@ -93,6 +93,46 @@ private func key(_ configuration: Configuration, _ profile: Profile?, _ input: P
         #expect(configuration.controllerAddress == "e2c56db5-dffb-48d2-b060-d0f5a71096e0")
     }
 
+    @Test func shortcutAndMotionSettings() throws {
+        let standard = try parse("{}").configuration
+        #expect(standard.nextProfileButton == .c && !standard.sendsMotion)
+        #expect(try parse(#"{"shortcuts": {"next_profile": "GL"}}"#).configuration.nextProfileButton == .gl)
+        let wrong = try parse(#"{"shortcuts": {"next_profile": "Q"}, "dsu": {"motion": 1}}"#)
+        #expect(wrong.warnings.count == 2 && wrong.configuration == standard)
+    }
+
+    @Test func modesCycle() throws {
+        var configuration = try parse(#"{"profiles": {"A": {}, "B": {}}}"#).configuration
+        let expected: [ProfileMode] = [.defaultLayout] + configuration.profiles.map { .profile($0.id) } + [.automatic]
+        for mode in expected {
+            configuration.mode = configuration.nextMode
+            #expect(configuration.mode == mode)
+        }
+    }
+
+    @Test func sharedProfileDoesNotDependOnTheDefaultLayout() throws {
+        let source = try parse(games).configuration
+        let data = try source.exportProfile(source.profiles[0])
+
+        let other = try Configuration.standard.importProfile(data, fallbackName: "File")
+        #expect(other.warnings.isEmpty)
+        #expect(other.profile.name == "Game One" && other.profile.match == source.profiles[0].match)
+        #expect(Configuration.standard.resolvedLayout(for: other.profile)
+            == source.resolvedLayout(for: source.profiles[0]))
+        #expect(try source.importProfile(data, fallbackName: "File").profile.name == "Game One 2")
+    }
+
+    @Test func importedFilesAreChecked() throws {
+        func read(_ json: String) throws -> Profile {
+            try Configuration.standard.importProfile(Data(json.utf8), fallbackName: "File").profile
+        }
+        #expect(try read(#"{"buttons": {"A": "e"}}"#).name == "File")
+        #expect(try read(#"{"name": "Default", "buttons": {"A": "e"}}"#).name == "Default 2")
+        for json in ["nope", "[]", "{}", games, #"{"buttons": {"A": "ctrl"}}"#, #"{"match": 1, "buttons": {"A": "e"}}"#] {
+            #expect(throws: ConfigurationError.self) { try read(json) }
+        }
+    }
+
     @Test func names() throws {
         let configuration = try parse(games).configuration
         #expect(configuration.problem(withName: "Game One", for: nil) != nil)
@@ -143,6 +183,8 @@ private func key(_ configuration: Configuration, _ profile: Profile?, _ input: P
         configuration.dsu.isEnabled = false
         configuration.controllerAddress = "abc"
         configuration.connectsAutomatically = false
+        configuration.sendsMotion = true
+        configuration.nextProfileButton = nil
         try store.save(configuration)
 
         let loaded = store.load().configuration
@@ -150,7 +192,7 @@ private func key(_ configuration: Configuration, _ profile: Profile?, _ input: P
         #expect(loaded.profiles.map(\.layout) == configuration.profiles.map(\.layout))
         #expect(loaded.mode == .profile(loaded.profiles[1].id))
         #expect(loaded.dsu == configuration.dsu && loaded.controllerAddress == "abc")
-        #expect(!loaded.connectsAutomatically)
+        #expect(!loaded.connectsAutomatically && loaded.sendsMotion && loaded.nextProfileButton == nil)
         #expect(try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path) == ["mappings.json"])
     }
 

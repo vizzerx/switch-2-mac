@@ -58,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         model.refreshPermissions()
         menu.removeAllItems()
         menu.addItem(label(model.phase.title))
+        if let power = model.power { menu.addItem(label("Battery: \(power.summary)")) }
         if let error = model.connectionError, !model.isConnected {
             let item = label(error)
             item.attributedTitle = wrapped(error)
@@ -232,6 +233,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             standard("Close", #selector(NSWindow.performClose(_:)), "w"),
         ])
         return main
+    }
+}
+
+extension PowerInfo {
+    var summary: String {
+        if isCharging { return "\(percent)%, charging" }
+        return isPluggedIn ? "\(percent)%, plugged in" : "\(percent)%"
+    }
+
+    var symbol: String {
+        if isCharging { return "battery.100percent.bolt" }
+        return switch percent {
+        case ..<13: "battery.0percent"
+        case ..<38: "battery.25percent"
+        case ..<63: "battery.50percent"
+        case ..<88: "battery.75percent"
+        default: "battery.100percent"
+        }
     }
 }
 

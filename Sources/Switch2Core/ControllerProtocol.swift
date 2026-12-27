@@ -11,6 +11,9 @@ public enum ControllerCommand {
     public static let leftStickAddress: UInt32 = 0x130A8
     public static let rightStickAddress: UInt32 = 0x130E8
 
+    public static let gyroBiasAddress: UInt32 = 0x13040
+    public static let gyroBlockLength = 16
+
     static let frameLength = 16
 
     public static func spiRead(address: UInt32, length: UInt8) -> [UInt8] {
@@ -21,6 +24,27 @@ public enum ControllerCommand {
     /// One bit per LED.
     public static func playerLights(_ pattern: UInt8) -> [UInt8] {
         frame(report: 0x09, command: 0x07, payload: [pattern & 0x0F])
+    }
+
+    public enum FeatureAction: UInt8, Sendable {
+        /// Features outside the mask cannot be switched.
+        case setMask = 0x02
+        case enable = 0x04, disable = 0x05
+    }
+
+    public static let motionFeature: UInt8 = 0x04
+    /// Buttons, sticks, motion and rumble: the set the console asks for.
+    public static let consoleFeatures: UInt8 = 0x2F
+
+    /// Feature select, byte for byte as the console sends it over Bluetooth.
+    public static func features(_ action: FeatureAction, _ flags: UInt8) -> [UInt8] {
+        [0x0C, 0x91, 0x01, action.rawValue, 0, 0x04, 0, 0, flags, 0, 0, 0]
+    }
+
+    /// The action a feature select reply answers, or nil for any other reply.
+    public static func parseFeatureReply(_ reply: [UInt8]) -> FeatureAction? {
+        guard reply.count >= 8, reply[0] == 0x0C else { return nil }
+        return FeatureAction(rawValue: reply[3])
     }
 
     /// Address and data of an SPI read reply, or nil for any other reply.
@@ -51,12 +75,19 @@ public enum ControllerIdentity {
     /// Streams input on controllers without the one above (issue #15).
     /// Probed rather than trusted.
     static let alternateInputCharacteristic = "7492866c-ec3e-4619-8258-32755ffcc0f8"
+    /// Input report 0x05, the only one with motion data in a documented format.
+    public static let motionCharacteristic = "ab7de9be-89fe-49ad-828f-118f09df7fd2"
     public static let commandCharacteristic = "649d4ac9-8eb7-4e6c-af44-1ea54fe5f005"
     public static let responseCharacteristic = "c765a961-d9d8-4d36-a20a-5315b111836a"
 
     static let vendorPrefix = "7492866c"
     static let bluetoothBaseSuffix = "-0000-1000-8000-00805f9b34fb"
     static let maximumProbes = 8
+
+    /// Whether byte 1 of this characteristic's reports is the battery state.
+    public static func reportsPower(_ characteristic: String) -> Bool {
+        characteristic == inputCharacteristic || characteristic == alternateInputCharacteristic
+    }
 
     /// `manufacturerData` is CoreBluetooth's form: little-endian company ID, then payload.
     public static func matches(manufacturerData: Data?, name: String?) -> Bool {

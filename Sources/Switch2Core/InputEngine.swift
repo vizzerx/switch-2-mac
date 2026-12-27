@@ -1,3 +1,4 @@
+import Foundation
 import os
 
 /// Turns input reports into key transitions and DSU packets.
@@ -10,6 +11,7 @@ public final class InputEngine: Sendable {
         public var active = InputMask()
         public var axes = StickAxes()
         public var reportCount = 0
+        public var motionCount = 0
 
         public init() {}
     }
@@ -22,13 +24,38 @@ public final class InputEngine: Sendable {
         var isSuspended = false
         /// Set when keys must be worked out again although no input changed.
         var isStale = false
+        /// The inputs whose keys are held.
+        var keyed = InputMask()
+        var motion: Motion?
+        var motionTime: TimeInterval = 0
+        var gyroBias = GyroBias()
+        var shortcut = Shortcut()
+    }
+
+    /// A button that does something else when it is held. Its own key has to
+    /// wait until the button is up, so it is sent as a short tap.
+    private struct Shortcut {
+        enum Phase { case up, down, fired, tapping }
+
+        var button: PadButton?
+        var action: (@Sendable () -> Void)?
+        var phase = Phase.up
+        /// Tells a timer that the press it was started for is over.
+        var generation = 0
     }
 
     private let state: OSAllocatedUnfairLock<State>
     private let output: any KeyOutput
     private let dsu: DSUServer?
+    private let holdDuration: TimeInterval
+    /// Long enough for a game that reads the keyboard once per frame.
+    private static let tapDuration: TimeInterval = 0.05
+    private let timers = DispatchQueue(label: "input-shortcut", qos: .userInteractive)
 
-    public init(layout: ResolvedLayout, output: any KeyOutput, dsu: DSUServer? = nil) {
+    public init(
+        layout: ResolvedLayout, output: any KeyOutput, dsu: DSUServer? = nil, holdDuration: TimeInterval = 0.5
+    ) {
+        self.holdDuration = holdDuration
         state = OSAllocatedUnfairLock(uncheckedState: State(layout: layout))
         self.output = output
         self.dsu = dsu
@@ -39,22 +66,110 @@ public final class InputEngine: Sendable {
     /// Handles one report. Anything too short to be one is ignored.
     public func process(_ bytes: UnsafeRawBufferPointer) {
         guard let report = InputReport(bytes) else { return }
-        let axes = state.withLockUnchecked { state in
+        let (axes, motion, motionTime) = state.withLockUnchecked { state in
             let axes = state.calibration.axes(report)
             let active = Self.activeInputs(
                 report.buttons, axes, previous: state.snapshot.active, threshold: state.layout.threshold
             )
-            let changed = active != state.snapshot.active || state.isStale
             state.snapshot.active = active
             state.snapshot.axes = axes
             state.snapshot.reportCount += 1
-            if changed, !state.isSuspended {
-                state.isStale = false
-                hold(state.layout.keys(for: active), in: &state)
-            }
-            return axes
+            trackShortcut(&state)
+            updateKeys(&state)
+            return (axes, state.motion, state.motionTime)
         }
-        dsu?.push(report.buttons, axes)
+        dsu?.push(report.buttons, axes, motion: motion, motionTime: motion == nil ? nil : motionTime)
+    }
+
+    /// Handles one report of the motion characteristic. Returns whether it had motion data.
+    @discardableResult
+    public func processMotion(_ bytes: UnsafeRawBufferPointer) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        let pushed: (InputMask, StickAxes, Motion)? = state.withLockUnchecked { state in
+            guard let motion = Motion(bytes, bias: state.gyroBias) else { return nil }
+            state.motion = motion
+            state.motionTime = now
+            state.snapshot.motionCount += 1
+            let buttons = InputMask(bits: state.snapshot.active.bits & InputMask.buttonBits)
+            return (buttons, state.snapshot.axes, motion)
+        }
+        guard let (buttons, axes, motion) = pushed else { return false }
+        dsu?.push(buttons, axes, motion: motion, motionTime: now)
+        return true
+    }
+
+    public func setGyroBias(_ bias: GyroBias) {
+        state.withLockUnchecked { $0.gyroBias = bias }
+    }
+
+    /// Back to sending no motion, instead of the last sample for ever.
+    public func clearMotion() {
+        state.withLockUnchecked { $0.motion = nil }
+    }
+
+    /// Runs `action` when `button` is held. Nil turns the shortcut off.
+    public func setShortcut(_ button: PadButton?, action: @escaping @Sendable () -> Void) {
+        state.withLockUnchecked { state in
+            state.shortcut.action = action
+            guard state.shortcut.button != button else { return }
+            state.shortcut.button = button
+            // A button that is down now has to come up first
+            state.shortcut.phase = button.map { state.snapshot.active.contains(.button($0)) } ?? false ? .fired : .up
+            state.shortcut.generation += 1
+            state.isStale = true
+        }
+    }
+
+    private func trackShortcut(_ state: inout State) {
+        guard let button = state.shortcut.button else { return }
+        let isDown = state.snapshot.active.contains(.button(button))
+        switch (state.shortcut.phase, isDown) {
+        case (.up, true), (.tapping, true):
+            state.shortcut.phase = .down
+            after(holdDuration, &state) { state in
+                state.shortcut.phase = .fired
+                return state.shortcut.action
+            }
+        case (.down, false):
+            state.shortcut.phase = .tapping
+            after(Self.tapDuration, &state) { [self] state in
+                state.shortcut.phase = .up
+                updateKeys(&state)
+                return nil
+            }
+        case (.fired, false):
+            state.shortcut.phase = .up
+        default:
+            break
+        }
+    }
+
+    /// Runs `step` later unless the button changes first, then what it returns, unlocked.
+    /// A timer, because some firmwares send no reports while nothing changes.
+    private func after(
+        _ delay: TimeInterval, _ state: inout State,
+        _ step: @escaping @Sendable (inout State) -> (@Sendable () -> Void)?
+    ) {
+        state.shortcut.generation += 1
+        let generation = state.shortcut.generation
+        timers.asyncAfter(deadline: .now() + delay) { [weak self] in
+            let action = self?.state.withLockUnchecked { state in
+                state.shortcut.generation == generation ? step(&state) : nil
+            }
+            action?()
+        }
+    }
+
+    private func updateKeys(_ state: inout State) {
+        var inputs = state.snapshot.active
+        if let button = state.shortcut.button {
+            let bit = UInt32(1) << UInt32(PadInput.button(button).index)
+            if state.shortcut.phase == .tapping { inputs.bits |= bit } else { inputs.bits &= ~bit }
+        }
+        guard !state.isSuspended, inputs != state.keyed || state.isStale else { return }
+        state.isStale = false
+        state.keyed = inputs
+        hold(state.layout.keys(for: inputs), in: &state)
     }
 
     /// Switches layout. Keys held under the old one are released first, so
@@ -91,6 +206,10 @@ public final class InputEngine: Sendable {
             release(&state)
             state.snapshot = Snapshot()
             state.calibration = StickCalibration()
+            state.motion = nil
+            state.gyroBias = GyroBias()
+            state.shortcut.phase = .up
+            state.shortcut.generation += 1
         }
     }
 

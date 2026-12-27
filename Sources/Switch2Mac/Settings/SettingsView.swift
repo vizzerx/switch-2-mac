@@ -91,8 +91,13 @@ private struct SettingsWindow: View {
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack {
-                Button("Add Profile", systemImage: "plus", action: addProfile)
-                    .buttonStyle(.borderless)
+                Menu("Add Profile", systemImage: "plus") {
+                    Button("New Profile", action: addProfile)
+                    Button("Import…") { newProfile = model.importProfiles() ?? newProfile }
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
                 Spacer()
             }
             .padding(12)

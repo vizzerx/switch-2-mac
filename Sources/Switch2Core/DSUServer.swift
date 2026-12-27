@@ -3,7 +3,7 @@ import Foundation
 import os
 
 /// Cemuhook (DSU) server: exposes the controller over UDP so emulators such as
-/// Dolphin, Cemu and Ryujinx can read the sticks as analog input.
+/// Dolphin, Cemu and Ryujinx can read the sticks as analog input, and motion.
 ///
 /// Protocol reference: https://github.com/v1993/cemuhook-protocol
 public final class DSUServer: Sendable {
@@ -34,6 +34,7 @@ public final class DSUServer: Sendable {
         var source: (any DispatchSourceRead)?
         var closed: DispatchSemaphore?
         var isConnected = false
+        var power: PowerInfo?
         var counter: UInt32 = 0
         /// Last request time, in `now` seconds.
         var clients: [Client: TimeInterval] = [:]
@@ -111,6 +112,10 @@ public final class DSUServer: Sendable {
         state.withLockUnchecked { $0.isConnected = connected }
     }
 
+    public func setPower(_ power: PowerInfo?) {
+        state.withLockUnchecked { $0.power = power }
+    }
+
     public var clientCount: Int {
         let oldest = Self.now - Self.clientTimeout
         return state.withLockUnchecked { $0.clients.values.count { $0 >= oldest } }
@@ -121,7 +126,10 @@ public final class DSUServer: Sendable {
     // MARK: Sending
 
     /// Streams one input state to every client seen recently.
-    public func push(_ buttons: InputMask, _ axes: StickAxes) {
+    /// `motionTime` is when `motion` arrived, in seconds of system uptime.
+    public func push(
+        _ buttons: InputMask, _ axes: StickAxes, motion: Motion? = nil, motionTime: TimeInterval? = nil
+    ) {
         state.withLockUnchecked { state in
             guard state.socket >= 0, !state.clients.isEmpty else { return }
             let now = Self.now
@@ -131,8 +139,8 @@ public final class DSUServer: Sendable {
             guard !state.clients.isEmpty else { return }
             state.counter &+= 1
             let packet = Self.dataPacket(
-                buttons, axes, isConnected: state.isConnected, counter: state.counter,
-                microseconds: UInt64(now * 1_000_000)
+                buttons, axes, motion, isConnected: state.isConnected, power: state.power,
+                counter: state.counter, microseconds: UInt64((motionTime ?? now) * 1_000_000)
             )
             for client in state.clients.keys { Self.send(packet, to: client, from: state.socket) }
         }
@@ -184,7 +192,7 @@ public final class DSUServer: Sendable {
             guard request.count >= 24 else { return [] }
             let count = max(0, min(4, Int(Int32(bitPattern: int(at: 20)))))
             return request[24...].prefix(count).map {
-                packet(.ports, payload: portInfo(slot: $0, isConnected: state.isConnected) + [0])
+                packet(.ports, payload: portInfo(slot: $0, isConnected: state.isConnected, power: state.power) + [0])
             }
         case .data:
             state.clients[client] = now
@@ -214,10 +222,10 @@ public final class DSUServer: Sendable {
         return packet
     }
 
-    private static func portInfo(slot: UInt8, isConnected: Bool) -> [UInt8] {
+    private static func portInfo(slot: UInt8, isConnected: Bool, power: PowerInfo?) -> [UInt8] {
         guard slot == 0 else { return [slot] + Array(repeating: 0, count: 10) }
-        // State, full gyro model, Bluetooth, address, battery unknown
-        return [0, isConnected ? 2 : 0, 2, 2] + padAddress + [0]
+        // State, full gyro model, Bluetooth, address, battery (0 is unknown)
+        return [0, isConnected ? 2 : 0, 2, 2] + padAddress + [isConnected ? power?.dsuValue ?? 0 : 0]
     }
 
     // Buttons map by position from the Switch layout: A→Circle, B→Cross,
@@ -232,7 +240,8 @@ public final class DSUServer: Sendable {
     }
 
     private static func dataPacket(
-        _ buttons: InputMask, _ axes: StickAxes, isConnected: Bool, counter: UInt32, microseconds: UInt64
+        _ buttons: InputMask, _ axes: StickAxes, _ motion: Motion?,
+        isConnected: Bool, power: PowerInfo?, counter: UInt32, microseconds: UInt64
     ) -> [UInt8] {
         func packed(_ masks: [UInt32]) -> UInt8 {
             var result: UInt8 = 0
@@ -241,7 +250,7 @@ public final class DSUServer: Sendable {
         }
         func full(_ on: Bool) -> UInt8 { on ? 0xFF : 0 }
 
-        var payload = portInfo(slot: 0, isConnected: isConnected)
+        var payload = portInfo(slot: 0, isConnected: isConnected, power: power)
         payload.reserveCapacity(dataPacketLength)
         payload.append(1)  // connected
         payload += bytes(counter)
@@ -253,7 +262,14 @@ public final class DSUServer: Sendable {
         for mask in analogOrder { payload.append(full(buttons.bits & mask != 0)) }
         payload += repeatElement(0, count: 12)  // two inactive touches
         payload += bytes(microseconds)
-        payload += repeatElement(0, count: 24)  // motion is not decoded
+        if let motion {
+            for value in [
+                motion.accelerationX, motion.accelerationY, motion.accelerationZ,
+                motion.pitch, motion.yaw, motion.roll,
+            ] { payload += bytes(value.bitPattern) }
+        } else {
+            payload += repeatElement(0, count: 24)
+        }
         return packet(.data, payload: payload)
     }
 

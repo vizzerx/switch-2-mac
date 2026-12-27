@@ -123,6 +123,41 @@ private func hasValidHeader(_ packet: [UInt8], type: UInt32) -> Bool {
         #expect(integer(next, 32, bytes: 4) == integer(packet, 32, bytes: 4) + 1)
     }
 
+    private func float(_ packet: [UInt8], _ offset: Int) -> Float {
+        Float(bitPattern: UInt32(integer(packet, offset, bytes: 4)))
+    }
+
+    @Test func motionAndBattery() async throws {
+        server.setConnected(true)
+        server.setPower(PowerInfo(level: 9))
+        try await subscribe()
+        let engine = InputEngine(
+            layout: Configuration.standard.defaultLayout.resolved(), output: RecordingOutput(), dsu: server
+        )
+        // Lying flat, turning: z carries gravity
+        #expect(engine.processMotion(motionReport(acceleration: (0, 0, 4096), rotation: (16384, 0, 8192))))
+        let packet = try #require(client.receive())
+        #expect(hasValidHeader(packet, type: 0x100002) && packet.count == 100)
+        #expect(packet[30] == 5)
+        #expect(abs(float(packet, 80) + 1) < 0.001, "DSU has -1 g on y when the pad lies flat")
+        #expect(abs(float(packet, 88) - 1000) < 1 && abs(float(packet, 92) + 500) < 1 && float(packet, 96) == 0)
+
+        // Input reports in between repeat the sample with its own time
+        engine.process(report(.a))
+        let repeated = try #require(client.receive())
+        #expect(repeated[37] == 0x20 && repeated[68...] == packet[68...])
+        engine.clearMotion()
+        engine.process(report())
+        #expect(try #require(client.receive())[76...].allSatisfy { $0 == 0 })
+    }
+
+    @Test func reportsWithoutMotionAreIgnored() {
+        let engine = InputEngine(layout: Configuration.standard.defaultLayout.resolved(), output: RecordingOutput())
+        #expect(!engine.processMotion([UInt8](repeating: 0, count: 63)))
+        #expect(!engine.processMotion([1, 2, 3]))
+        #expect(engine.snapshot.motionCount == 0)
+    }
+
     @Test func survivesGarbage() throws {
         client.send(Array("garbage".utf8))
         client.send(Array("DSUC".utf8) + [UInt8](repeating: 0, count: 10))

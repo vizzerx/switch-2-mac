@@ -182,7 +182,7 @@ struct ProfileDetails: SettingsContent {
     var body: some SettingsContent {
         SettingsSection("Profile") {
             ProfileNameRow(model: model, profileID: profileID)
-                .indexed("Profile Name", tags: ["rename", "delete"])
+                .indexed("Profile Name", tags: ["rename", "delete", "export", "share"])
         }
         SettingsSection("Apps", footer: "The profile is used while one of these apps is in front. "
             + "Bundle IDs, app names and executable names all work.") {
@@ -205,6 +205,8 @@ private struct ProfileNameRow: View {
                 TextField("Name", text: $name)
                     .focused($isFocused)
                     .onSubmit(commit)
+                Button("Export…") { model.exportProfile(profileID) }
+                    .help("Saves this profile as a file to share")
                 Button("Delete…", role: .destructive) { isConfirmingDeletion = true }
             }
             if let problem { Text(problem).font(.callout).foregroundStyle(.red) }
