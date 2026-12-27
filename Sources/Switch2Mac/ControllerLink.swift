@@ -350,7 +350,6 @@ final class ControllerLink: NSObject, @unchecked Sendable {
             Log.info("Adopted input characteristic \(input.fullUUID)")
             onEvent(.foundInputCharacteristic(input.fullUUID))
         }
-        if hasStreamed { onEvent(.notice("Reconnected to \(peripheralName).")) }
         hasStreamed = true
         lastConsoleCall = .distantPast
         attempts = 0

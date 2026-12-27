@@ -140,11 +140,15 @@ final class AppModel {
     private func handle(_ event: ControllerLink.Event) {
         switch event {
         case .phase(let phase):
+            let wasConnected = isConnected
             self.phase = phase
             dsu.setConnected(isConnected)
             if isConnected || phase == .idle { needsSync = false }
             if isConnected {
                 connectionError = nil
+                if !wasConnected {
+                    banner.show("Controller connected", detail: "Layout: \(activeProfileName)", style: .success)
+                }
             } else {
                 isCalibrated = false
                 power = nil
@@ -157,7 +161,7 @@ final class AppModel {
             notify("Controller", message)
         case .needsSync:
             needsSync = true
-            banner.show("Hold SYNC on the controller", detail: "Other buttons only call the console.", isWarning: true)
+            banner.show("Hold SYNC on the controller", detail: "Other buttons only call the console.", style: .warning)
         case .foundInputCharacteristic(let uuid):
             update { $0.inputCharacteristic = uuid }
         case .calibrated:

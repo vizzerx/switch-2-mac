@@ -4,14 +4,35 @@ import SwiftUI
 /// Shows a message over the game for a moment, without taking the focus.
 @MainActor
 final class ScreenBanner {
+    enum Style {
+        case plain, success
+        /// Stays up long enough to act on.
+        case warning
+
+        var color: Color? {
+            switch self {
+            case .plain: nil
+            case .success: .green
+            case .warning: .orange
+            }
+        }
+
+        var seconds: Double {
+            switch self {
+            case .plain: 1.5
+            case .success: 2.5
+            case .warning: 5
+            }
+        }
+    }
+
     private var panel: NSPanel?
     private var hiding: Task<Void, Never>?
 
-    /// `isWarning` makes it orange and leaves it up long enough to act on.
-    func show(_ title: String, detail: String?, isWarning: Bool = false) {
+    func show(_ title: String, detail: String?, style: Style = .plain) {
         let panel = panel ?? makePanel()
         self.panel = panel
-        let host = NSHostingView(rootView: BannerView(title: title, detail: detail, isWarning: isWarning))
+        let host = NSHostingView(rootView: BannerView(title: title, detail: detail, color: style.color))
         panel.contentView = host
         let size = host.fittingSize
         let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
@@ -29,7 +50,7 @@ final class ScreenBanner {
 
         hiding?.cancel()
         hiding = Task {
-            try? await Task.sleep(for: .seconds(isWarning ? 5 : 1.5))
+            try? await Task.sleep(for: .seconds(style.seconds))
             guard !Task.isCancelled else { return }
             await NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.25
@@ -58,12 +79,12 @@ final class ScreenBanner {
 private struct BannerView: View {
     let title: String
     let detail: String?
-    let isWarning: Bool
+    let color: Color?
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "gamecontroller.fill").font(.title2)
-                .foregroundStyle(isWarning ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                .foregroundStyle(color.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.headline)
                 if let detail { Text(detail).font(.callout).foregroundStyle(.secondary) }
@@ -74,8 +95,8 @@ private struct BannerView: View {
         .padding(.vertical, 12)
         .background(.regularMaterial, in: .capsule)
         .overlay {
-            if isWarning {
-                Capsule().strokeBorder(.orange, lineWidth: 2)
+            if let color {
+                Capsule().strokeBorder(color, lineWidth: 2)
             } else {
                 Capsule().strokeBorder(.quaternary)
             }
