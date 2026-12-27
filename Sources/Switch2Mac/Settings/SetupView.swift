@@ -66,9 +66,9 @@ struct SetupView: View {
     private var controller: some View {
         SetupStep(
             number: 3, title: model.isConnected ? model.phase.title : "Controller", isDone: model.isConnected,
-            detail: model.isConnected ? "Connected."
-                : model.phase == .idle ? model.connectionError ?? "Connect it for the first time."
-                : "Hold the small pair button on the back until the lights sweep."
+            detail: model.isConnected ? "Connected. Hold SYNC again each time you want to reconnect."
+                : model.phase == .idle ? model.connectionError ?? "Press Connect, then hold the small SYNC button on the controller."
+                : "Hold the small SYNC button on the controller until its lights sweep. Other buttons only call the console."
         ) {
             if model.phase != .idle { ProgressView().controlSize(.small) }
             Button(model.phase == .idle ? "Connect" : "Cancel", action: model.toggleConnection)

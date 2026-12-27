@@ -178,6 +178,32 @@ private func hasValidHeader(_ packet: [UInt8], type: UInt32) -> Bool {
         #expect(engine.snapshot.axes.leftX > 0.9 && engine.snapshot.axes.rightX == 0)
     }
 
+    @Test func driftIsRemovedAtRest() {
+        func motion(_ pitch: Float, _ yaw: Float, _ x: Float = 0) -> Motion {
+            var motion = motionReport(acceleration: (0, 0, 4096), rotation: (0, 0, 0)).withUnsafeBytes { Motion($0)! }
+            (motion.pitch, motion.yaw, motion.accelerationX) = (pitch, yaw, x)
+            return motion
+        }
+        /// Three seconds of samples; returns the last one corrected.
+        func run(_ calibrator: inout StillnessCalibrator, from start: Double, _ sample: (Int) -> Motion) -> Motion {
+            (0..<100).map { calibrator.correct(sample($0), at: start + Double($0) * 0.03) }.last!
+        }
+        func noise(_ index: Int) -> Float { index.isMultiple(of: 2) ? 0.3 : -0.3 }
+
+        var calibrator = StillnessCalibrator()
+        #expect(calibrator.correct(motion(20, 1), at: 0).pitch == 20, "unchanged until it is known")
+        let still = run(&calibrator, from: 1) { motion(1.1 + noise($0), -0.9) }
+        #expect(abs(still.pitch) < 0.35 && abs(still.yaw) < 0.05)
+
+        // Turning, tilting and moving keep the drift found before
+        let turning = run(&calibrator, from: 10) { _ in motion(40, -0.9) }
+        #expect(abs(turning.pitch - 38.9) < 0.1)
+        let shaking = run(&calibrator, from: 20) { motion(noise($0) * 10, 2) }
+        #expect(abs(shaking.yaw - 2.9) < 0.05)
+        let sliding = run(&calibrator, from: 30) { motion(3, 3, noise($0)) }
+        #expect(abs(sliding.pitch - 1.9) < 0.1)
+    }
+
     @Test func reportsWithoutMotionAreIgnored() {
         let engine = InputEngine(layout: Configuration.standard.defaultLayout.resolved(), output: RecordingOutput())
         #expect(!engine.processMotion([UInt8](repeating: 0, count: 63)))

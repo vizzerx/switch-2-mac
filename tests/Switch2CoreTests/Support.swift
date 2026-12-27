@@ -39,7 +39,9 @@ func motionReport(acceleration: (Int16, Int16, Int16), rotation: (Int16, Int16, 
 
 extension InputEngine {
     @discardableResult
-    func processMotion(_ bytes: [UInt8]) -> Bool { bytes.withUnsafeBytes { processMotion($0) } }
+    func processMotion(_ bytes: [UInt8], at time: Double = ProcessInfo.processInfo.systemUptime) -> Bool {
+        bytes.withUnsafeBytes { processMotion($0, at: time) }
+    }
     func process(_ bytes: [UInt8]) { bytes.withUnsafeBytes { process($0) } }
 }
 

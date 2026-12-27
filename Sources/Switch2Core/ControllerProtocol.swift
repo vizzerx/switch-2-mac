@@ -103,6 +103,20 @@ public enum ControllerIdentity {
         return name?.contains("Pro Controller") ?? false
     }
 
+    /// Whether the controller is calling the console it is paired with, which
+    /// it does after any button press. It then ignores everybody else; only the
+    /// SYNC button makes it answer a Mac.
+    ///
+    /// The advertisement has the console's address at offset 12, and zeros
+    /// there in pairing mode. Source: bluetooth_interface.md in
+    /// ndeadly/switch2_controller_research.
+    public static func isCallingConsole(manufacturerData: Data?) -> Bool {
+        guard let data = manufacturerData.map(Array.init), data.count >= 18,
+              data[0] == 0x53, data[1] == 0x05
+        else { return false }
+        return data[12..<18].contains { $0 != 0 }
+    }
+
     public enum InputChoice: Equatable, Sendable {
         case use(String)
         case probe([String])

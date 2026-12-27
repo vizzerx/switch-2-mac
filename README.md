@@ -41,7 +41,8 @@ another signature. Choose **Allow…** in the setup assistant: it removes the ol
 ## Use
 
 1. Quit Switch2 Bridge if it is running. Both apps want the controller and the same DSU port.
-2. Hold the small pair button on the back of the controller until its lights sweep.
+2. Hold the small SYNC button on the controller until its lights sweep.
+   This is needed every time: after any other button the controller only answers the console it is paired with.
 
 The app waits for the controller whenever it is open. To connect only on request, turn off **Connect
 automatically** in the settings and use **Connect Controller** in the menu. While the app waits, it also
@@ -122,7 +123,8 @@ without it are probed for the characteristic that streams input, and the result 
 The motion data in these reports is packed in a format nobody has documented for Bluetooth. With motion
 on, the app switches to input report 0x05 on `ab7de9be-89fe-49ad-828f-118f09df7fd2`, which has the raw
 accelerometer and gyroscope values at 0x30 and the buttons in another order. The controller streams one
-input report at a time.
+input report at a time. What the gyroscope reads while the controller lies still for two
+seconds is taken off as drift.
 
 ## Credits
 

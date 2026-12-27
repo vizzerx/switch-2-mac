@@ -42,6 +42,8 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         static let commandReply: TimeInterval = 0.8
         static let pauseBetweenAttempts: TimeInterval = 1
         static let longestPause: TimeInterval = 30
+        /// How long to look out for the SYNC button after another button.
+        static let pairing: TimeInterval = 30
         /// First attempts often time out although the next one works.
         static let firstAttempts = 3
     }
@@ -61,6 +63,8 @@ final class ControllerLink: NSObject, @unchecked Sendable {
     private var wantsConnection = false
     private var hasStreamed = false
     private var attempts = 0
+    /// Set once the user was told that this takes the SYNC button.
+    private var hasExplainedPairing = false
     private var deadline = Date.distantPast
     private var isAutomatic = false
     private var pinnedAddress: String?
@@ -86,6 +90,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
     /// The current step's timeout. Starting a new step replaces it.
     private var timer: DispatchWorkItem?
     private var setupTimer: DispatchWorkItem?
+    private var isWatchingForPairing = false
     /// Devices seen while searching, to explain in the log why none matched.
     private var seen: [UUID: String] = [:]
 
@@ -123,6 +128,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
             guard !wantsConnection else { return }
             wantsConnection = true
             hasStreamed = false
+            hasExplainedPairing = false
             attempts = 0
             deadline = Date(timeIntervalSinceNow: Timing.firstSearch)
             setPhase(isAutomatic ? .waiting : .searching)
@@ -161,6 +167,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         guard isWaiting || remaining > 0 else { return giveUpSearching() }
         setPhase(isWaiting ? .waiting : hasStreamed ? .reconnecting : .searching)
         seen = [:]
+        isWatchingForPairing = false
         // Duplicates, because the name can arrive in a later packet than the rest.
         // Waiting can last for hours, so it does without them to save power.
         central.scanForPeripherals(
@@ -183,7 +190,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
             + seen.values.sorted().prefix(20).joined(separator: "; "))
         fail(hasStreamed
             ? "Could not reconnect to the controller."
-            : "No controller found. Start the search, then hold the small pair button on the back "
+            : "No controller found. Start the search, then hold the small SYNC button "
                 + "of the controller until its lights sweep.")
     }
 
@@ -342,6 +349,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         }
         if hasStreamed { onEvent(.notice("Reconnected to \(peripheralName).")) }
         hasStreamed = true
+        hasExplainedPairing = false
         attempts = 0
         Log.info("Connected to \(peripheralName)")
         setPhase(.connected(name: peripheralName, identifier: peripheral?.identifier.uuidString.lowercased() ?? ""))
@@ -528,7 +536,25 @@ extension ControllerLink: CBCentralManagerDelegate {
             }
             return
         }
+        guard !ControllerIdentity.isCallingConsole(manufacturerData: manufacturer) else {
+            return explainPairing(manufacturer)
+        }
         open(found, name: name ?? "Switch 2 Pro Controller")
+    }
+
+    /// Connecting now would only time out, and block the SYNC button meanwhile.
+    private func explainPairing(_ manufacturer: Data?) {
+        if !hasExplainedPairing {
+            hasExplainedPairing = true
+            Log.info("The controller is calling its console: "
+                + (manufacturer?.map { String(format: "%02x", $0) }.joined() ?? ""))
+            onEvent(.notice("To connect it to this Mac, hold its small SYNC button."))
+        }
+        guard phase == .waiting, !isWatchingForPairing else { return }
+        isWatchingForPairing = true
+        // The scan while waiting reports each device once, and would miss the change
+        central?.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        startTimer(Timing.pairing) { $0.search() }
     }
 
     func centralManager(_ central: CBCentralManager, didConnect connected: CBPeripheral) {

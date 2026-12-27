@@ -49,9 +49,8 @@ private struct ConnectionRow: View {
     private var detail: String? {
         switch model.phase {
         case .idle:
-            model.connectionError == nil ? "Press Connect, then hold the pair button on the controller." : nil
-        case .waiting: "Turn the controller on. If nothing happens, hold the small pair button on the back."
-        case .searching: "Hold the small pair button on the back until the lights sweep."
+            model.connectionError == nil ? "Press Connect, then hold the small SYNC button on the controller." : nil
+        case .waiting, .searching: "Hold the small SYNC button on the controller until its lights sweep."
         case .connecting, .reconnecting: nil
         case .connected:
             "\(live.reportsPerSecond) reports per second"

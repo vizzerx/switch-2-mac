@@ -58,6 +58,17 @@ import Testing
         #expect(!matches(nil))
     }
 
+    @Test func callingTheConsole() {
+        func isCalling(_ data: String) -> Bool {
+            ControllerIdentity.isCallingConsole(manufacturerData: Data(hex(data)))
+        }
+        #expect(!isCalling("5305 0100037e05692000 0100 000000000000 0f00000000000000"), "pairing")
+        #expect(isCalling("5305 0100037e05692000 0100 5f1185ebf148 0f00000000000000"), "reconnecting")
+        #expect(isCalling("5305 0100037e05692000 0181 5f1185ebf148 0f00000000000000"), "waking the console")
+        #expect(!isCalling("5305 01692000") && !isCalling(""))
+        #expect(!ControllerIdentity.isCallingConsole(manufacturerData: nil))
+    }
+
     let documented = ControllerIdentity.inputCharacteristic
     let alternate = "7492866c-ec3e-4619-8258-32755ffcc0f8"
     let sameBlock = "7492866c-ec3e-4619-8258-32755ffcc0fa"

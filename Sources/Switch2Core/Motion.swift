@@ -27,6 +27,51 @@ public struct Motion: Equatable, Sendable {
     }
 }
 
+/// Finds what is left of the gyroscope's drift whenever the controller lies
+/// still, as the factory bias can be off by a degree per second.
+struct StillnessCalibrator {
+    /// Seconds without movement, and the samples needed in that time.
+    private static let duration = 2.0, minimumSamples = 20
+    /// Degrees per second and g. Hands move more than this, a table less.
+    private static let rotationRange: Float = 2, accelerationRange: Float = 0.03
+    /// A slow, steady turn above this is a turn and not drift.
+    private static let largestDrift: Float = 5
+
+    private var drift = SIMD3<Float>()
+    private var start = 0.0
+    private var count = 0
+    private var sum = SIMD3<Float>()
+    private var low = SIMD8<Float>(), high = SIMD8<Float>()
+
+    /// Takes a sample and returns it without the drift known so far.
+    mutating func correct(_ motion: Motion, at time: Double) -> Motion {
+        let rotation = SIMD3(motion.pitch, motion.yaw, motion.roll)
+        let values = SIMD8(motion.pitch, motion.yaw, motion.roll,
+                           motion.accelerationX, motion.accelerationY, motion.accelerationZ, 0, 0)
+        low = count == 0 ? values : pointwiseMin(low, values)
+        high = count == 0 ? values : pointwiseMax(high, values)
+        if count == 0 { (start, sum) = (time, SIMD3()) }
+        sum += rotation
+        count += 1
+
+        let range = high - low
+        if (0..<3).contains(where: { range[$0] > Self.rotationRange })
+            || (3..<6).contains(where: { range[$0] > Self.accelerationRange }) {
+            count = 0
+        } else if time - start >= Self.duration {
+            let mean = sum / Float(count)
+            if count >= Self.minimumSamples, (0..<3).allSatisfy({ abs(mean[$0]) < Self.largestDrift }) { drift = mean }
+            count = 0
+        }
+
+        var corrected = motion
+        corrected.pitch -= drift.x
+        corrected.yaw -= drift.y
+        corrected.roll -= drift.z
+        return corrected
+    }
+}
+
 /// What the gyroscope reads at rest, in degrees per second on the controller's own axes.
 public struct GyroBias: Equatable, Sendable {
     public var x: Float = 0, y: Float = 0, z: Float = 0

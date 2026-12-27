@@ -29,6 +29,7 @@ public final class InputEngine: Sendable {
         var motion: Motion?
         var motionTime: TimeInterval = 0
         var gyroBias = GyroBias()
+        var stillness = StillnessCalibrator()
         var shortcut = Shortcut()
     }
 
@@ -72,13 +73,14 @@ public final class InputEngine: Sendable {
     /// Handles one report of the motion characteristic, which has the buttons
     /// and sticks too. Returns whether it had motion data.
     @discardableResult
-    public func processMotion(_ bytes: UnsafeRawBufferPointer) -> Bool {
+    public func processMotion(
+        _ bytes: UnsafeRawBufferPointer, at now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> Bool {
         guard let report = InputReport(motionReport: bytes) else { return false }
-        let now = ProcessInfo.processInfo.systemUptime
         var hasMotion = false
         handle(report) { state in
             guard let motion = Motion(bytes, bias: state.gyroBias) else { return }
-            state.motion = motion
+            state.motion = state.stillness.correct(motion, at: now)
             state.motionTime = now
             state.snapshot.motionCount += 1
             hasMotion = true
