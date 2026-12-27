@@ -20,3 +20,7 @@ env/
 # Editors
 .vscode/
 .idea/
+
+# Swift Package Manager
+.build/
+.swiftpm/

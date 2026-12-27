@@ -1,0 +1,147 @@
+import Darwin
+import Foundation
+import Testing
+@testable import Switch2Core
+
+/// A UDP client on localhost.
+private final class Client {
+    let descriptor = socket(AF_INET, SOCK_DGRAM, 0)
+    var server = sockaddr_in()
+
+    init(port: UInt16) {
+        var timeout = timeval(tv_sec: 1, tv_usec: 0)
+        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        server.sin_family = sa_family_t(AF_INET)
+        server.sin_port = port.bigEndian
+        server.sin_addr.s_addr = inet_addr("127.0.0.1")
+    }
+
+    deinit { close(descriptor) }
+
+    func send(_ bytes: [UInt8]) {
+        _ = withUnsafePointer(to: &server) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                sendto(descriptor, bytes, bytes.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+    }
+
+    func request(_ type: UInt32, _ payload: [UInt8] = []) {
+        send(Array("DSUC".utf8) + [0xE9, 3, UInt8(4 + payload.count), 0] + [UInt8](repeating: 0, count: 8)
+            + withUnsafeBytes(of: type.littleEndian, Array.init) + payload)
+    }
+
+    func receive() -> [UInt8]? {
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        let count = recv(descriptor, &buffer, buffer.count, 0)
+        return count >= 0 ? Array(buffer[..<count]) : nil
+    }
+}
+
+private func integer(_ packet: [UInt8], _ offset: Int, bytes: Int) -> UInt64 {
+    (0..<bytes).reduce(0) { $0 | UInt64(packet[offset + $1]) << UInt64(8 * $1) }
+}
+
+private func hasValidHeader(_ packet: [UInt8], type: UInt32) -> Bool {
+    var blank = packet
+    blank.replaceSubrange(8..<12, with: [0, 0, 0, 0])
+    return packet.starts(with: Array("DSUS".utf8))
+        && integer(packet, 6, bytes: 2) == packet.count - 16
+        && integer(packet, 8, bytes: 4) == CRC32.checksum(blank)
+        && integer(packet, 16, bytes: 4) == type
+}
+
+@Suite struct DSUServerTests {
+    private let server = DSUServer()
+    private let client: Client
+
+    init() throws {
+        try server.start(host: "127.0.0.1", port: 0)
+        client = Client(port: server.port!)
+    }
+
+    private func subscribe() async throws {
+        client.request(0x100002, [UInt8](repeating: 0, count: 8))
+        for _ in 0..<100 where server.clientCount == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(server.clientCount == 1)
+    }
+
+    @Test func checksum() {
+        #expect(CRC32.checksum(Array("123456789".utf8)) == 0xCBF4_3926)
+    }
+
+    @Test func portConflictIsReported() {
+        let other = DSUServer()
+        #expect(throws: DSUServer.StartError.self) { try other.start(host: "127.0.0.1", port: server.port!) }
+        #expect(other.port == nil)
+    }
+
+    @Test func portIsFreeAfterStop() throws {
+        let port = server.port!
+        server.stop()
+        server.push(InputMask(), StickAxes())
+        #expect(server.port == nil)
+        try server.start(host: "localhost", port: port)
+    }
+
+    @Test func version() throws {
+        client.request(0x100000)
+        let reply = try #require(client.receive())
+        #expect(hasValidHeader(reply, type: 0x100000))
+        #expect(integer(reply, 20, bytes: 2) == 1001)
+    }
+
+    @Test func ports() throws {
+        client.request(0x100001, [2, 0, 0, 0, 0, 1])
+        let first = try #require(client.receive()), second = try #require(client.receive())
+        #expect(hasValidHeader(first, type: 0x100001) && first.count == 32)
+        #expect(first[20...22] == [0, 0, 2])
+        #expect(Array(first[24..<30]) == DSUServer.padAddress)
+        #expect(second[20] == 1 && second[21..<31].allSatisfy { $0 == 0 })
+
+        server.setConnected(true)
+        client.request(0x100001, [1, 0, 0, 0, 0])
+        #expect(try #require(client.receive())[21] == 2)
+    }
+
+    @Test func data() async throws {
+        server.setConnected(true)
+        try await subscribe()
+        let buttons = InputMask(.button(.a), .button(.zl), .button(.up), .button(.minus), .button(.home))
+        server.push(buttons, StickAxes(leftX: 0.5, leftY: -1, rightX: 0, rightY: 1))
+        let packet = try #require(client.receive())
+        #expect(hasValidHeader(packet, type: 0x100002) && packet.count == 100)
+        #expect(packet[21] == 2 && packet[31] == 1)
+        #expect(packet[36...39] == [0x11, 0x21, 0xFF, 0])
+        #expect(packet[40...43] == [191, 0, 128, 255])
+        #expect(packet[44..<56].enumerated().filter { $0.element == 0xFF }.map(\.offset) == [3, 6, 11])
+        #expect(integer(packet, 68, bytes: 8) > 0)
+        #expect(packet[76...].allSatisfy { $0 == 0 })
+
+        server.push(buttons, StickAxes())
+        let next = try #require(client.receive())
+        #expect(integer(next, 32, bytes: 4) == integer(packet, 32, bytes: 4) + 1)
+    }
+
+    @Test func survivesGarbage() throws {
+        client.send(Array("garbage".utf8))
+        client.send(Array("DSUC".utf8) + [UInt8](repeating: 0, count: 10))
+        client.request(0xDEAD_BEEF)
+        client.request(0x100001, [99, 0, 0, 0])
+        client.request(0x100001, [0xFF, 0xFF, 0xFF, 0xFF, 0])
+        client.request(0x100000)
+        #expect(hasValidHeader(try #require(client.receive()), type: 0x100000))
+    }
+
+    @Test func engineFeedsTheServer() async throws {
+        try await subscribe()
+        let engine = InputEngine(
+            layout: Configuration.standard.defaultLayout.resolved(), output: RecordingOutput(), dsu: server
+        )
+        engine.process(report(.a, ly: 4095))
+        let packet = try #require(client.receive())
+        #expect(packet[37] == 0x20)
+        #expect(packet[41] >= 254)
+        #expect(packet[42] == 128)
+    }
+}

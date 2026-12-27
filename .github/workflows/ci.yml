@@ -7,6 +7,14 @@ on:
   workflow_dispatch:
 
 jobs:
+  swift:
+    name: Switch 2 Mac (tests and app)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
+      - run: ./scripts/build_app.sh
+
   lint:
     name: Lint (ruff)
     runs-on: ubuntu-latest

@@ -1,0 +1,357 @@
+import Foundation
+
+/// A layout that takes over while one of its apps is in front.
+public struct Profile: Identifiable, Equatable, Sendable {
+    /// Identity for this run of the app; the file identifies profiles by name.
+    public let id: UUID
+    public var name: String
+    /// Bundle IDs, app names or executable names.
+    public var match: [String]
+    public var layout: KeyLayout
+
+    public init(id: UUID = UUID(), name: String, match: [String] = [], layout: KeyLayout = KeyLayout()) {
+        self.id = id
+        self.name = name
+        self.match = match
+        self.layout = layout
+    }
+
+    /// Whole names only, ignoring case.
+    func matches(_ appIdentifiers: [String]) -> Bool {
+        let wanted = Set(match.map(Self.normalized)).subtracting([""])
+        return appIdentifiers.contains { wanted.contains(Self.normalized($0)) }
+    }
+
+    private static func normalized(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespaces).folding(options: .caseInsensitive, locale: nil)
+    }
+}
+
+/// How the layout in use is picked.
+public enum ProfileMode: Hashable, Sendable {
+    /// Follow the frontmost app.
+    case automatic
+    /// Always the default layout.
+    case defaultLayout
+    case profile(Profile.ID)
+}
+
+public struct ConfigurationError: LocalizedError, Equatable {
+    public let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
+}
+
+/// The contents of mappings.json, in the format the Python Switch2 Bridge uses.
+public struct Configuration: Equatable, Sendable {
+    public struct DSU: Equatable, Sendable {
+        public static let defaultPort: UInt16 = 26760
+        public static let portRange: ClosedRange<Int> = 1024...65535
+
+        public var isEnabled = true
+        public var host = "127.0.0.1"
+        public var port = defaultPort
+
+        /// Whether only this Mac can reach the server.
+        public var isLocalOnly: Bool { host == "localhost" || host.hasPrefix("127.") }
+    }
+
+    public var defaultLayout: KeyLayout
+    public var profiles: [Profile] = []
+    public var mode = ProfileMode.automatic
+    public var dsu = DSU()
+    /// Lowercase UUID of the input characteristic, or nil to detect it.
+    public var inputCharacteristic: String?
+    /// Lowercase CoreBluetooth identifier of the only controller to use, or nil for any.
+    public var controllerAddress: String?
+    /// Whether to wait for the controller all the time instead of on request.
+    public var connectsAutomatically = true
+
+    static let automaticName = "auto"
+    public static let defaultLayoutName = "Default"
+
+    public static let standard: Configuration = {
+        let buttons: [PadButton: String] = [
+            .a: "z", .b: "x", .x: "c", .y: "v", .l: "q", .r: "e", .zl: "1", .zr: "3",
+            .plus: "p", .minus: "m", .home: "h", .capture: "o", .leftStick: "f", .rightStick: "g",
+            .gl: "9", .gr: "0", .up: "<up>", .down: "<down>", .left: "<left>", .right: "<right>",
+        ]
+        let left: [StickDirection: String] = [.up: "w", .down: "s", .left: "a", .right: "d"]
+        let right: [StickDirection: String] = [.up: "i", .down: "k", .left: "j", .right: "l"]
+        var layout = KeyLayout(threshold: KeyLayout.defaultThreshold)
+        for input in PadInput.allCases {
+            let token = switch input {
+            case .button(let button): buttons[button]
+            case .stick(.left, let direction): left[direction]
+            case .stick(.right, let direction): right[direction]
+            }
+            layout.bindings[input] = token.flatMap(Key.init(token:)).map(KeyBinding.key) ?? KeyBinding.unmapped
+        }
+        return Configuration(defaultLayout: layout)
+    }()
+
+    // MARK: Profile selection
+
+    /// The profile to use for the frontmost app, nil meaning the default layout.
+    public func profile(forApp appIdentifiers: [String]) -> Profile? {
+        switch mode {
+        case .automatic: profiles.first { $0.matches(appIdentifiers) }
+        case .defaultLayout: nil
+        case .profile(let id): profiles.first { $0.id == id }
+        }
+    }
+
+    public func resolvedLayout(for profile: Profile?) -> ResolvedLayout {
+        profile?.layout.resolved(over: defaultLayout) ?? defaultLayout.resolved()
+    }
+
+    /// Why `name` cannot be used for a profile, or nil when it can.
+    public func problem(withName name: String, for id: Profile.ID?) -> String? {
+        if name.isEmpty { return "Enter a name." }
+        if name == Self.automaticName || name == Self.defaultLayoutName { return "“\(name)” is reserved." }
+        if profiles.contains(where: { $0.name == name && $0.id != id }) {
+            return "Another profile is called “\(name)”."
+        }
+        return nil
+    }
+
+    /// `base`, or `base 2`, `base 3`… when taken.
+    public func availableName(_ base: String) -> String {
+        if problem(withName: base, for: nil) == nil { return base }
+        return (2...).lazy.map { "\(base) \($0)" }.first { problem(withName: $0, for: nil) == nil }!
+    }
+}
+
+// MARK: - JSON
+
+/// A configuration read from JSON, with what had to be corrected or skipped.
+public struct ParsedConfiguration {
+    public var configuration: Configuration
+    public var warnings: [String] = []
+    /// Names of broken profiles. They stay in the file when it is saved.
+    public var skippedProfiles: Set<String> = []
+}
+
+extension Configuration {
+    typealias Object = [String: Any]
+
+    /// Throws only when the default layout or a section is unusable. A broken
+    /// profile is skipped with a warning so the others keep working.
+    static func parse(_ json: Object) throws -> ParsedConfiguration {
+        var warnings: [String] = []
+        var result = ParsedConfiguration(
+            configuration: Configuration(defaultLayout: try layout(from: json, isBase: true, warnings: &warnings))
+        )
+
+        let dsu = try object("dsu", in: json)
+        if let enabled = dsu["enabled"] {
+            if let enabled = boolean(enabled) {
+                result.configuration.dsu.isEnabled = enabled
+            } else {
+                warnings.append("“dsu.enabled” must be true or false; using true.")
+            }
+        }
+        if let host = dsu["host"] as? String { result.configuration.dsu.host = host }
+        if !result.configuration.dsu.isLocalOnly {
+            warnings.append("The DSU server listens on \(result.configuration.dsu.host), so other "
+                + "machines on the network can read the controller. Use 127.0.0.1 unless you want that.")
+        }
+        if let value = dsu["port"] {
+            guard let port = number(value) else { throw ConfigurationError("“dsu.port” must be a number.") }
+            if DSU.portRange.contains(Int(clamping: Int64(port.rounded()))) {
+                result.configuration.dsu.port = UInt16(port.rounded())
+            } else {
+                warnings.append("DSU port \(value) is out of range; using \(DSU.defaultPort).")
+            }
+        }
+
+        let ble = try object("ble", in: json)
+        result.configuration.inputCharacteristic = text("ble.input_char", ble["input_char"], &warnings)
+        if let uuid = result.configuration.inputCharacteristic, UUID(uuidString: uuid) == nil {
+            warnings.append("“ble.input_char” is not a 128-bit UUID; ignoring “\(uuid)”.")
+            result.configuration.inputCharacteristic = nil
+        }
+        result.configuration.controllerAddress = text("ble.address", ble["address"], &warnings)
+        if let automatic = ble["auto_connect"] {
+            if let automatic = boolean(automatic) {
+                result.configuration.connectsAutomatically = automatic
+            } else {
+                warnings.append("“ble.auto_connect” must be true or false; using true.")
+            }
+        }
+
+        if let profiles = json["profiles"] {
+            if let profiles = profiles as? Object {
+                parseProfiles(profiles, order: json["profile_order"] as? [String] ?? [], &result, &warnings)
+            } else {
+                warnings.append("“profiles” must be an object; ignoring it.")
+            }
+        }
+
+        switch json["active_profile"] {
+        case nil, automaticName as String: break
+        case defaultLayoutName as String: result.configuration.mode = .defaultLayout
+        case let name:
+            if let profile = result.configuration.profiles.first(where: { $0.name == name as? String }) {
+                result.configuration.mode = .profile(profile.id)
+            } else {
+                warnings.append("Unknown active profile; following the frontmost app.")
+            }
+        }
+        result.warnings = warnings
+        return result
+    }
+
+    private static func parseProfiles(
+        _ profiles: Object, order: [String], _ result: inout ParsedConfiguration, _ warnings: inout [String]
+    ) {
+        // JSONSerialization loses the order of the file, so it is stored apart
+        let listed = order.filter { profiles[$0] != nil }
+        let names = listed + profiles.keys.filter { !listed.contains($0) }.sorted()
+        for name in names {
+            do {
+                if let problem = result.configuration.problem(withName: name, for: nil) {
+                    throw ConfigurationError(problem)
+                }
+                guard let json = profiles[name] as? Object else {
+                    throw ConfigurationError("It must be an object.")
+                }
+                guard let match = (json["match"] ?? [String]()) as? [String] else {
+                    throw ConfigurationError("“match” must be a list of app names or bundle IDs.")
+                }
+                var layoutWarnings: [String] = []
+                let layout = try layout(from: json, isBase: false, warnings: &layoutWarnings)
+                warnings += layoutWarnings.map { "Profile \(name): \($0)" }
+                result.configuration.profiles.append(Profile(name: name, match: match, layout: layout))
+            } catch {
+                warnings.append("Profile \(name) was ignored. \(error.localizedDescription)")
+                result.skippedProfiles.insert(name)
+            }
+        }
+    }
+
+    private static func layout(from json: Object, isBase: Bool, warnings: inout [String]) throws -> KeyLayout {
+        var layout = KeyLayout()
+        func read(_ values: Object, _ what: String, _ input: (String) -> PadInput?) throws {
+            for (name, value) in values.sorted(by: { $0.key < $1.key }) {
+                guard let input = input(name) else {
+                    warnings.append("Unknown \(what) “\(name)” was ignored.")
+                    continue
+                }
+                layout.bindings[input] = try binding(value, warnings: &warnings)
+            }
+        }
+
+        try read(object("buttons", in: json), "button") { PadButton(rawValue: $0).map(PadInput.button) }
+        let sticks = try object("sticks", in: json)
+        for side in StickSide.allCases {
+            try read(object(side.rawValue, in: sticks), "\(side.rawValue) stick direction") {
+                StickDirection(rawValue: $0).map { .stick(side, $0) }
+            }
+        }
+        if let value = sticks["threshold"] {
+            guard let threshold = number(value) else {
+                throw ConfigurationError("“sticks.threshold” must be a number.")
+            }
+            let range = KeyLayout.thresholdRange
+            let clamped = min(max(threshold, range.lowerBound), range.upperBound)
+            if clamped != threshold {
+                warnings.append("Stick threshold \(threshold) is out of range; using \(clamped).")
+            }
+            layout.threshold = clamped
+        } else if isBase {
+            layout.threshold = KeyLayout.defaultThreshold
+        }
+        return layout
+    }
+
+    private static func binding(_ value: Any, warnings: inout [String]) throws -> KeyBinding {
+        if value is NSNull { return .unmapped }
+        guard let token = value as? String else {
+            throw ConfigurationError("A key must be text or null, not \(value).")
+        }
+        if token == "<none>" { return .unmapped }
+        if let key = Key(token: token) { return .key(key) }
+        if token.count == 1 {
+            warnings.append("“\(token)” is not on an ANSI keyboard, so its input is unmapped.")
+            return .unmapped
+        }
+        throw ConfigurationError("Unknown key “\(token)”.")
+    }
+
+    private static func object(_ name: String, in json: Object) throws -> Object {
+        guard let value = json[name] else { return [:] }
+        guard let object = value as? Object else { throw ConfigurationError("“\(name)” must be an object.") }
+        return object
+    }
+
+    private static func boolean(_ value: Any) -> Bool? {
+        // NSNumber bridges 1 to true, which would hide a mistake
+        guard CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() else { return nil }
+        return value as? Bool
+    }
+
+    private static func number(_ value: Any) -> Double? {
+        guard boolean(value) == nil else { return nil }
+        let number = (value as? Double) ?? (value as? String).flatMap(Double.init)
+        return number.flatMap { $0.isFinite && abs($0) < 1e9 ? $0 : nil }
+    }
+
+    private static func text(_ name: String, _ value: Any?, _ warnings: inout [String]) -> String? {
+        guard let value, !(value is NSNull) else { return nil }
+        guard let string = value as? String else {
+            warnings.append("“\(name)” must be text or null; ignoring it.")
+            return nil
+        }
+        let trimmed = string.trimmingCharacters(in: .whitespaces).lowercased()
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    // MARK: Writing
+
+    /// Writes this configuration over `json`, keeping what the app does not know.
+    func write(into json: inout Object, keepingProfiles skipped: Set<String>) {
+        json["version"] = json["version"] ?? 1
+        json.merge(Self.json(for: defaultLayout)) { $1 }
+
+        var dsuJSON = json["dsu"] as? Object ?? [:]
+        dsuJSON["enabled"] = dsu.isEnabled
+        dsuJSON["host"] = dsu.host
+        dsuJSON["port"] = Int(dsu.port)
+        json["dsu"] = dsuJSON
+
+        var ble = json["ble"] as? Object ?? [:]
+        ble["input_char"] = inputCharacteristic ?? NSNull()
+        ble["address"] = controllerAddress ?? NSNull()
+        ble["auto_connect"] = connectsAutomatically
+        json["ble"] = ble
+
+        var profilesJSON = (json["profiles"] as? Object ?? [:]).filter { skipped.contains($0.key) }
+        for profile in profiles {
+            var entry = Self.json(for: profile.layout)
+            entry["match"] = profile.match
+            profilesJSON[profile.name] = entry
+        }
+        json["profiles"] = profilesJSON
+        json["profile_order"] = profiles.map(\.name)
+        json["active_profile"] = switch mode {
+        case .automatic: Self.automaticName
+        case .defaultLayout: Self.defaultLayoutName
+        case .profile(let id): profiles.first { $0.id == id }?.name ?? Self.automaticName
+        }
+    }
+
+    private static func json(for layout: KeyLayout) -> Object {
+        var buttons: Object = [:]
+        var sides: [StickSide: Object] = [.left: [:], .right: [:]]
+        for (input, binding) in layout.bindings {
+            let value: Any = if case .key(let key) = binding { key.token } else { NSNull() }
+            switch input {
+            case .button(let button): buttons[button.rawValue] = value
+            case .stick(let side, let direction): sides[side]![direction.rawValue] = value
+            }
+        }
+        var sticks: Object = ["left": sides[.left]!, "right": sides[.right]!]
+        if let threshold = layout.threshold { sticks["threshold"] = threshold }
+        return ["buttons": buttons, "sticks": sticks]
+    }
+}

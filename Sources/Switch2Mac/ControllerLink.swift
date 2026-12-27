@@ -1,0 +1,504 @@
+import CoreBluetooth
+import Switch2Core
+
+/// Finds the controller, connects and streams its reports into the engine.
+///
+/// All state is confined to `queue`, which is also where CoreBluetooth calls
+/// back, so a report goes from the radio to the keyboard without a thread hop.
+final class ControllerLink: NSObject, @unchecked Sendable {
+    enum Phase: Equatable, Sendable {
+        case idle, searching, connecting, reconnecting
+        /// Looking for the controller without a time limit.
+        case waiting
+        case connected(name: String, identifier: String)
+    }
+
+    enum Event: Sendable {
+        case phase(Phase)
+        /// Why there is no connection, or nil once that no longer holds.
+        case problem(String?)
+        case notice(String)
+        /// A probe found the characteristic to use next time.
+        case foundInputCharacteristic(String)
+        case calibrated
+    }
+
+    private enum Timing {
+        static let firstSearch: TimeInterval = 30
+        static let reconnect: TimeInterval = 60
+        static let connect: TimeInterval = 15
+        static let discovery: TimeInterval = 10
+        static let probe: TimeInterval = 3
+        static let commandReply: TimeInterval = 0.8
+        static let pauseBetweenAttempts: TimeInterval = 1
+        static let longestPause: TimeInterval = 30
+        /// First attempts often time out although the next one works.
+        static let firstAttempts = 3
+    }
+
+    /// Command channel progress after connecting.
+    private enum Setup {
+        case none, subscribing, readingLeft, readingRight
+    }
+
+    private let engine: InputEngine
+    private let onEvent: @Sendable (Event) -> Void
+    private let queue = DispatchQueue(label: "controller-link", qos: .userInteractive)
+
+    private var central: CBCentralManager?
+    private var phase = Phase.idle
+    private var wantsConnection = false
+    private var hasStreamed = false
+    private var attempts = 0
+    private var deadline = Date.distantPast
+    private var isAutomatic = false
+    private var pinnedAddress: String?
+    private var pinnedInput: String?
+
+    private var peripheral: CBPeripheral?
+    private var peripheralName = ""
+    private var pendingServices = 0
+    private var characteristics: [CBCharacteristic] = []
+    private var input: CBCharacteristic?
+    private var probes: [CBCharacteristic] = []
+    private var isProbing = false
+    private var setup = Setup.none
+    private var calibration = StickCalibration()
+
+    /// The current step's timeout. Starting a new step replaces it.
+    private var timer: DispatchWorkItem?
+    private var setupTimer: DispatchWorkItem?
+    /// Devices seen while searching, to explain in the log why none matched.
+    private var seen: [UUID: String] = [:]
+
+    init(engine: InputEngine, onEvent: @escaping @Sendable (Event) -> Void) {
+        self.engine = engine
+        self.onEvent = onEvent
+    }
+
+    // MARK: Commands
+
+    /// `automatic` keeps looking for the controller until `disconnect()`.
+    func configure(address: String?, inputCharacteristic: String?, automatic: Bool) {
+        queue.async { [self] in
+            let isStale = pinnedAddress != address && phase == .waiting
+            pinnedAddress = address
+            pinnedInput = inputCharacteristic
+            isAutomatic = automatic
+            if isStale { search() }  // the scan reports each device only once
+        }
+    }
+
+    func connect() {
+        queue.async { [self] in
+            guard !wantsConnection else { return }
+            wantsConnection = true
+            hasStreamed = false
+            attempts = 0
+            deadline = Date(timeIntervalSinceNow: Timing.firstSearch)
+            setPhase(isAutomatic ? .waiting : .searching)
+            if central == nil {
+                // Creating the manager is what makes macOS ask for permission
+                central = CBCentralManager(delegate: self, queue: queue)
+            } else {
+                search()
+            }
+        }
+    }
+
+    /// Makes macOS ask for the Bluetooth permission without starting a search.
+    func requestBluetooth() {
+        queue.async { [self] in
+            if central == nil { central = CBCentralManager(delegate: self, queue: queue) }
+        }
+    }
+
+    func disconnect() {
+        queue.async { self.stop() }
+    }
+
+    /// Disconnects and returns once every key is released.
+    func disconnectAndWait() {
+        queue.sync { stop() }
+    }
+
+    // MARK: Search
+
+    private func search() {
+        guard wantsConnection, let central else { return }
+        guard central.state == .poweredOn else { return handleUnavailable(central.state) }
+        let isWaiting = isAutomatic && !hasStreamed
+        let remaining = deadline.timeIntervalSinceNow
+        guard isWaiting || remaining > 0 else { return giveUpSearching() }
+        setPhase(isWaiting ? .waiting : hasStreamed ? .reconnecting : .searching)
+        seen = [:]
+        // Duplicates, because the name can arrive in a later packet than the rest.
+        // Waiting can last for hours, so it does without them to save power.
+        central.scanForPeripherals(
+            withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: !isWaiting]
+        )
+        if isWaiting {
+            timer?.cancel()
+        } else {
+            startTimer(remaining) { $0.giveUpSearching() }
+        }
+    }
+
+    private func giveUpSearching() {
+        if isAutomatic {
+            // The controller is off or away. Go on without a limit.
+            hasStreamed = false
+            return search()
+        }
+        Log.info("Search ended among \(seen.count) devices: "
+            + seen.values.sorted().prefix(20).joined(separator: "; "))
+        fail(hasStreamed
+            ? "Could not reconnect to the controller."
+            : "No controller found. Start the search, then hold the small pair button on the back "
+                + "of the controller until its lights sweep.")
+    }
+
+    private func handleUnavailable(_ state: CBManagerState) {
+        switch state {
+        case .unauthorized:
+            fail("macOS is blocking Bluetooth for this app. Allow it in System Settings › "
+                + "Privacy & Security › Bluetooth.")
+        case .poweredOff:
+            guard isAutomatic else { return fail("Bluetooth is turned off.") }
+            // Continues when Bluetooth is back on
+            closeSession()
+            hasStreamed = false
+            setPhase(.waiting)
+            onEvent(.problem("Bluetooth is turned off."))
+        case .unsupported: fail("This Mac does not support Bluetooth LE.")
+        default: break  // unknown or resetting: the next state update continues
+        }
+    }
+
+    // MARK: Session
+
+    private func open(_ found: CBPeripheral, name: String) {
+        central?.stopScan()
+        peripheral = found
+        peripheralName = name
+        found.delegate = self
+        if !hasStreamed { setPhase(.connecting) }
+        Log.info("Connecting to \(name) \(found.identifier)")
+        central?.connect(found)
+        startTimer(Timing.connect) { $0.sessionFailed("The connection timed out.") }
+    }
+
+    private func sessionFailed(_ reason: String) {
+        Log.info("Session failed: \(reason)")
+        closeSession()
+        guard wantsConnection else { return }
+        attempts += 1
+        var pause = Timing.pauseBetweenAttempts
+        if isAutomatic, !hasStreamed {
+            // Something keeps failing, so ask less and less often
+            pause = min(Timing.longestPause, pow(2, Double(attempts - 1)))
+            setPhase(.waiting)
+        } else if !hasStreamed {
+            guard attempts < Timing.firstAttempts else { return fail(reason) }
+            deadline = max(deadline, Date(timeIntervalSinceNow: Timing.connect))
+            setPhase(.searching)
+        }
+        startTimer(pause) { $0.search() }
+    }
+
+    /// Drops the current peripheral. Later callbacks from it are ignored.
+    private func closeSession() {
+        timer?.cancel()
+        setupTimer?.cancel()
+        engine.reset()
+        if let peripheral {
+            peripheral.delegate = nil
+            central?.cancelPeripheralConnection(peripheral)
+        }
+        peripheral = nil
+        input = nil
+        characteristics = []
+        probes = []
+        isProbing = false
+        setup = .none
+        calibration = StickCalibration()
+    }
+
+    private func stop() {
+        wantsConnection = false
+        central?.stopScan()
+        closeSession()
+        setPhase(.idle)
+    }
+
+    private func fail(_ message: String) {
+        stop()
+        Log.error(message)
+        onEvent(.problem(message))
+    }
+
+    private func setPhase(_ new: Phase) {
+        guard phase != new else { return }
+        phase = new
+        onEvent(.phase(new))
+    }
+
+    private func startTimer(_ delay: TimeInterval, _ action: @escaping (ControllerLink) -> Void) {
+        timer?.cancel()
+        timer = schedule(delay, action)
+    }
+
+    private func schedule(_ delay: TimeInterval, _ action: @escaping (ControllerLink) -> Void) -> DispatchWorkItem {
+        let item = DispatchWorkItem { [weak self] in
+            if let self { action(self) }
+        }
+        queue.asyncAfter(deadline: .now() + delay, execute: item)
+        return item
+    }
+
+    // MARK: Input characteristic
+
+    private func chooseInput() {
+        let notifiable = characteristics.filter { !$0.properties.isDisjoint(with: [.notify, .indicate]) }
+        func find(_ uuid: String) -> CBCharacteristic? { notifiable.first { $0.fullUUID == uuid } }
+
+        switch ControllerIdentity.chooseInput(notifiable: notifiable.map(\.fullUUID), pinned: pinnedInput) {
+        case .use(let uuid):
+            subscribe(to: find(uuid)!)
+        case .probe(let uuids):
+            Log.info("Unknown revision, probing \(uuids.joined(separator: ", "))")
+            // Some firmwares only report changes, so an idle controller looks silent
+            onEvent(.notice("Unknown controller revision. Move the sticks while it is identified."))
+            isProbing = true
+            probes = uuids.compactMap(find)
+            probeNext()
+        }
+    }
+
+    private func probeNext() {
+        guard !probes.isEmpty else {
+            return fail("Connected, but the controller sent no readable input. Try again while moving "
+                + "the sticks. If it keeps failing, the log lists the controller's Bluetooth services.")
+        }
+        subscribe(to: probes.removeFirst())
+    }
+
+    private func subscribe(to characteristic: CBCharacteristic) {
+        input = characteristic
+        peripheral?.setNotifyValue(true, for: characteristic)
+        if isProbing {
+            startTimer(Timing.probe) { $0.rejectProbe() }
+        } else {
+            startTimer(Timing.discovery) { $0.sessionFailed("The controller did not start sending input.") }
+        }
+    }
+
+    private func rejectProbe() {
+        if let input { peripheral?.setNotifyValue(false, for: input) }
+        probeNext()
+    }
+
+    private func beginStreaming() {
+        if case .connected = phase { return }
+        timer?.cancel()
+        if isProbing, let input {
+            isProbing = false
+            pinnedInput = input.fullUUID
+            Log.info("Adopted input characteristic \(input.fullUUID)")
+            onEvent(.foundInputCharacteristic(input.fullUUID))
+        }
+        if hasStreamed { onEvent(.notice("Reconnected to \(peripheralName).")) }
+        hasStreamed = true
+        attempts = 0
+        Log.info("Connected to \(peripheralName)")
+        setPhase(.connected(name: peripheralName, identifier: peripheral?.identifier.uuidString.lowercased() ?? ""))
+        beginSetup()
+    }
+
+    // MARK: Calibration and player light
+
+    // Best effort: whatever fails here leaves the nominal stick range in place
+    // and the connection up.
+
+    private func beginSetup() {
+        guard let response = characteristic(ControllerIdentity.responseCharacteristic),
+              characteristic(ControllerIdentity.commandCharacteristic) != nil
+        else { return Log.info("No command channel; using the nominal stick range") }
+        setup = .subscribing
+        peripheral?.setNotifyValue(true, for: response)
+        setupTimer = schedule(Timing.discovery) { $0.advanceSetup() }
+    }
+
+    private func advanceSetup() {
+        setupTimer?.cancel()
+        switch setup {
+        case .none: return
+        case .subscribing:
+            setup = .readingLeft
+            readBlock(ControllerCommand.leftStickAddress)
+        case .readingLeft:
+            setup = .readingRight
+            readBlock(ControllerCommand.rightStickAddress)
+        case .readingRight:
+            setup = .none
+            if calibration != StickCalibration() {
+                Log.info("Factory stick calibration applied")
+                engine.setCalibration(calibration)
+                onEvent(.calibrated)
+            } else {
+                Log.info("No usable stick calibration; using the nominal range")
+            }
+            write(ControllerCommand.playerLights(1))
+            if let response = characteristic(ControllerIdentity.responseCharacteristic) {
+                peripheral?.setNotifyValue(false, for: response)
+            }
+        }
+    }
+
+    private func readBlock(_ address: UInt32) {
+        write(ControllerCommand.spiRead(address: address, length: UInt8(ControllerCommand.stickBlockLength)))
+        setupTimer = schedule(Timing.commandReply) { $0.advanceSetup() }
+    }
+
+    private func handleReply(_ data: Data) {
+        guard let reply = ControllerCommand.parseSPIReply(Array(data)) else { return }
+        // Only the reply echoing the address just asked for counts
+        switch (setup, reply.address) {
+        case (.readingLeft, ControllerCommand.leftStickAddress):
+            if let stick = StickCalibration.Stick(factoryBlock: reply.data) { calibration.left = stick }
+        case (.readingRight, ControllerCommand.rightStickAddress):
+            if let stick = StickCalibration.Stick(factoryBlock: reply.data) { calibration.right = stick }
+        default: return
+        }
+        advanceSetup()
+    }
+
+    private func write(_ command: [UInt8]) {
+        guard let characteristic = characteristic(ControllerIdentity.commandCharacteristic) else { return }
+        peripheral?.writeValue(Data(command), for: characteristic, type: .withoutResponse)
+    }
+
+    private func characteristic(_ uuid: String) -> CBCharacteristic? {
+        characteristics.first { $0.fullUUID == uuid }
+    }
+}
+
+// MARK: - CoreBluetooth
+
+extension ControllerLink: CBCentralManagerDelegate {
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        guard wantsConnection else { return }
+        if central.state == .poweredOn {
+            onEvent(.problem(nil))
+            if peripheral == nil { search() }
+        } else {
+            handleUnavailable(central.state)
+        }
+    }
+
+    func centralManager(
+        _ central: CBCentralManager, didDiscover found: CBPeripheral,
+        advertisementData: [String: Any], rssi: NSNumber
+    ) {
+        guard wantsConnection, peripheral == nil else { return }
+        let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? found.name
+        let manufacturer = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
+        let identifier = found.identifier.uuidString.lowercased()
+        guard pinnedAddress == nil || pinnedAddress == identifier,
+              ControllerIdentity.matches(manufacturerData: manufacturer, name: name)
+        else {
+            if seen[found.identifier] == nil {
+                let bytes = manufacturer?.map { String(format: "%02x", $0) }.joined() ?? ""
+                seen[found.identifier] = "\(name ?? "?") [\(identifier)] \(rssi) dBm [\(bytes)]"
+            }
+            return
+        }
+        open(found, name: name ?? "Switch 2 Pro Controller")
+    }
+
+    func centralManager(_ central: CBCentralManager, didConnect connected: CBPeripheral) {
+        guard connected === peripheral else { return }
+        connected.discoverServices(nil)
+        startTimer(Timing.discovery) { $0.sessionFailed("The controller did not list its services.") }
+    }
+
+    func centralManager(
+        _ central: CBCentralManager, didFailToConnect failed: CBPeripheral, error: (any Error)?
+    ) {
+        guard failed === peripheral else { return }
+        sessionFailed(error?.localizedDescription ?? "The connection failed.")
+    }
+
+    func centralManager(
+        _ central: CBCentralManager, didDisconnectPeripheral dropped: CBPeripheral, error: (any Error)?
+    ) {
+        guard dropped === peripheral else { return }
+        guard case .connected = phase else {
+            return sessionFailed(error?.localizedDescription ?? "The controller disconnected.")
+        }
+        Log.info("Connection dropped: \(error?.localizedDescription ?? "no reason given")")
+        closeSession()
+        deadline = Date(timeIntervalSinceNow: Timing.reconnect)
+        onEvent(.notice("Controller disconnected. Reconnecting…"))
+        search()
+    }
+}
+
+extension ControllerLink: CBPeripheralDelegate {
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: (any Error)?) {
+        guard peripheral === self.peripheral else { return }
+        let services = peripheral.services ?? []
+        guard error == nil, !services.isEmpty else {
+            return sessionFailed(error?.localizedDescription ?? "The controller listed no services.")
+        }
+        pendingServices = services.count
+        for service in services { peripheral.discoverCharacteristics(nil, for: service) }
+    }
+
+    func peripheral(
+        _ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: (any Error)?
+    ) {
+        guard peripheral === self.peripheral else { return }
+        pendingServices -= 1
+        guard pendingServices == 0 else { return }
+        characteristics = (peripheral.services ?? []).flatMap { $0.characteristics ?? [] }
+        Log.info("Characteristics: " + characteristics
+            .map { "\($0.fullUUID)[\(String($0.properties.rawValue, radix: 16))]" }.joined(separator: " "))
+        chooseInput()
+    }
+
+    func peripheral(
+        _ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic,
+        error: (any Error)?
+    ) {
+        guard peripheral === self.peripheral else { return }
+        if characteristic.fullUUID == ControllerIdentity.responseCharacteristic, setup == .subscribing {
+            if error == nil { advanceSetup() } else { setup = .none }
+        } else if characteristic === input {
+            if let error {
+                if isProbing { probeNext() } else { sessionFailed(error.localizedDescription) }
+            } else if characteristic.isNotifying, !isProbing, setup == .none {
+                beginStreaming()
+            }
+        }
+    }
+
+    func peripheral(
+        _ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: (any Error)?
+    ) {
+        guard let data = characteristic.value else { return }
+        if characteristic === input {
+            if isProbing {
+                guard data.count >= InputReport.minimumLength else { return }
+                beginStreaming()
+            }
+            data.withUnsafeBytes { engine.process($0) }
+        } else if setup != .none, characteristic.fullUUID == ControllerIdentity.responseCharacteristic {
+            handleReply(data)
+        }
+    }
+}
+
+private extension CBCharacteristic {
+    var fullUUID: String { ControllerIdentity.fullUUID(uuid.uuidString) }
+}
