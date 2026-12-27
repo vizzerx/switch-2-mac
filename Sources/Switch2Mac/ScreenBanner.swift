@@ -40,7 +40,11 @@ final class ScreenBanner {
             NSRect(x: screen.midX - size.width / 2, y: screen.maxY - size.height - 40, width: size.width, height: size.height),
             display: true
         )
-        panel.alphaValue = 1
+        // Through the animator, which also ends a fade that is still running
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            panel.animator().alphaValue = 1
+        }
         // Works while another app is active, and leaves it active
         panel.orderFrontRegardless()
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [

@@ -60,7 +60,7 @@ public final class DSUServer: Sendable {
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_port = port.bigEndian
         guard inet_pton(AF_INET, host == "localhost" ? "127.0.0.1" : host, &address.sin_addr) == 1 else {
-            throw StartError(errorDescription: "“\(host)” is not an IPv4 address.")
+            throw StartError(errorDescription: tr("“\(host)” is not an IPv4 address."))
         }
         let descriptor = socket(AF_INET, SOCK_DGRAM, 0)
         // No SO_REUSEADDR: UDP has no TIME_WAIT to work around, and a second
@@ -70,7 +70,7 @@ public final class DSUServer: Sendable {
         else {
             let reason = String(cString: strerror(errno))
             if descriptor >= 0 { close(descriptor) }
-            throw StartError(errorDescription: "Could not listen on \(host):\(port): \(reason).")
+            throw StartError(errorDescription: tr("Could not listen on \(host), port \(String(port)): \(reason)."))
         }
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         _ = withUnsafeMutablePointer(to: &address) {

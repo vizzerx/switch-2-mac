@@ -13,7 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func applicationDidFinishLaunching(_ notification: Notification) {
         Log.info("Starting \(AppInfo.name) \(AppInfo.version)")
         model = AppModel()
-        NSApp.mainMenu = makeMainMenu()
+        followLanguage()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let menu = NSMenu()
@@ -36,15 +36,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         return false
     }
 
+    /// The status menu and the pages are made anew or follow by themselves.
+    private func followLanguage() {
+        withObservationTracking {
+            NSApp.mainMenu = makeMainMenu()
+            settingsWindow?.title = tr("Settings")
+            setupWindow?.title = tr("Set Up \(AppInfo.name)")
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.followLanguage() }
+        }
+    }
+
     // MARK: Status item
 
     private func trackStatusIcon() {
         withObservationTracking {
             let (symbol, description) = switch model.phase {
-            case .idle: ("gamecontroller", "Not connected")
-            case .waiting: ("gamecontroller", "Waiting for the controller")
-            case .searching, .connecting, .reconnecting: ("gamecontroller.circle", "Searching")
-            case .connected: ("gamecontroller.fill", "Connected")
+            case .idle: ("gamecontroller", tr("Not connected"))
+            case .waiting: ("gamecontroller", tr("Waiting for the controller"))
+            case .searching, .connecting, .reconnecting: ("gamecontroller.circle", tr("Searching"))
+            case .connected: ("gamecontroller.fill", tr("Connected"))
             }
             let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "\(AppInfo.name): \(description)")
             image?.isTemplate = true
@@ -58,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         model.refreshPermissions()
         menu.removeAllItems()
         menu.addItem(label(model.phase.title))
-        if let power = model.power { menu.addItem(label("Battery: \(power.summary)")) }
+        if let power = model.power { menu.addItem(label(tr("Battery: \(power.summary)"))) }
         if let error = model.connectionError, !model.isConnected {
             let item = label(error)
             item.attributedTitle = wrapped(error)
@@ -66,24 +77,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         menu.addItem(item(model.phase.actionTitle, #selector(toggleConnection)))
         if !model.canPostKeys {
-            menu.addItem(item("Allow Accessibility to Send Keys…", #selector(showSetup)))
+            menu.addItem(item(tr("Allow Accessibility to Send Keys…"), #selector(showSetup)))
         }
         if model.bluetoothAccess == .denied {
-            menu.addItem(item("Allow Bluetooth…", #selector(showSetup)))
+            menu.addItem(item(tr("Allow Bluetooth…"), #selector(showSetup)))
         }
 
         menu.addItem(.separator())
-        let profiles = item("Profile: \(model.activeProfileName)", nil)
+        let profiles = item(tr("Profile: \(model.activeProfileName)"), nil)
         profiles.isEnabled = true
         profiles.submenu = makeProfileMenu()
         menu.addItem(profiles)
-        menu.addItem(item("Settings…", #selector(showSettings), key: ","))
+        menu.addItem(item(tr("Settings…"), #selector(showSettings), key: ","))
         if model.updater.isAvailable {
-            menu.addItem(item("Check for Updates…", #selector(checkForUpdates)))
+            menu.addItem(item(tr("Check for Updates…"), #selector(checkForUpdates)))
         }
 
         menu.addItem(.separator())
-        menu.addItem(item("Quit \(AppInfo.name)", #selector(quit), key: "q"))
+        menu.addItem(item(tr("Quit \(AppInfo.name)"), #selector(quit), key: "q"))
     }
 
     private func makeProfileMenu() -> NSMenu {
@@ -95,9 +106,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             choice.state = model.configuration.mode == mode ? .on : .off
             menu.addItem(choice)
         }
-        add("Automatic (by App)", .automatic)
+        add(tr("Automatic (by App)"), .automatic)
         menu.addItem(.separator())
-        add(Configuration.defaultLayoutName, .defaultLayout)
+        add(tr("Default"), .defaultLayout)
         for profile in model.configuration.profiles { add(profile.name, .profile(profile.id)) }
         return menu
     }
@@ -114,17 +125,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         return item
     }
 
-    /// Menus do not wrap on their own.
+    /// Menus do not wrap on their own. Finds the breaks of Thai too, which has no spaces.
     private func wrapped(_ text: String) -> NSAttributedString {
-        var lines = [""]
-        for word in text.split(separator: " ") {
-            if lines[lines.count - 1].count + word.count > 44 { lines.append("") }
-            lines[lines.count - 1] += (lines[lines.count - 1].isEmpty ? "" : " ") + word
-        }
-        return NSAttributedString(
-            string: lines.joined(separator: "\n"),
-            attributes: [.font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize)]
+        let width = 44
+        let result = NSMutableAttributedString(
+            string: text, attributes: [.font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize)]
         )
+        var start = 0
+        while result.length - start > width {
+            let rest = NSRange(location: start, length: result.length - start)
+            let next = result.lineBreak(before: start + width, within: rest)
+            guard next != NSNotFound, next > start else { break }
+            result.replaceCharacters(in: NSRange(location: next, length: 0), with: "\n")
+            start = next + 1
+        }
+        return result
     }
 
     @objc private func toggleConnection() { model.toggleConnection() }
@@ -143,7 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 rootView: SetupView(model: model) { [weak self] in self?.setupWindow?.close() }
             ))
             window.styleMask = [.titled, .closable, .fullSizeContentView]
-            window.title = "Set Up \(AppInfo.name)"
+            window.title = tr("Set Up \(AppInfo.name)")
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.isReleasedWhenClosed = false
@@ -167,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             // The sidebar only reaches up beside the window buttons when there is a toolbar
             window.toolbar = NSToolbar()
             window.toolbarStyle = .unified
-            window.title = "Settings"
+            window.title = tr("Settings")
             window.contentViewController = host
             window.setContentSize(NSSize(width: 860, height: 640))
             window.contentMinSize = NSSize(width: 700, height: 460)
@@ -212,25 +227,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             NSMenuItem(title: title, action: action, keyEquivalent: key)
         }
         _ = add(AppInfo.name, [
-            standard("About \(AppInfo.name)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+            standard(tr("About \(AppInfo.name)"), #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
             .separator(),
-            item("Settings…", #selector(showSettings), key: ","),
+            item(tr("Settings…"), #selector(showSettings), key: ","),
             .separator(),
-            standard("Hide \(AppInfo.name)", #selector(NSApplication.hide(_:)), "h"),
-            item("Quit \(AppInfo.name)", #selector(quit), key: "q"),
+            standard(tr("Hide \(AppInfo.name)"), #selector(NSApplication.hide(_:)), "h"),
+            item(tr("Quit \(AppInfo.name)"), #selector(quit), key: "q"),
         ])
-        _ = add("Edit", [
-            standard("Undo", Selector(("undo:")), "z"),
-            standard("Redo", Selector(("redo:")), "Z"),
+        _ = add(tr("Edit"), [
+            standard(tr("Undo"), Selector(("undo:")), "z"),
+            standard(tr("Redo"), Selector(("redo:")), "Z"),
             .separator(),
-            standard("Cut", #selector(NSText.cut(_:)), "x"),
-            standard("Copy", #selector(NSText.copy(_:)), "c"),
-            standard("Paste", #selector(NSText.paste(_:)), "v"),
-            standard("Select All", #selector(NSText.selectAll(_:)), "a"),
+            standard(tr("Cut"), #selector(NSText.cut(_:)), "x"),
+            standard(tr("Copy"), #selector(NSText.copy(_:)), "c"),
+            standard(tr("Paste"), #selector(NSText.paste(_:)), "v"),
+            standard(tr("Select All"), #selector(NSText.selectAll(_:)), "a"),
         ])
-        NSApp.windowsMenu = add("Window", [
-            standard("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
-            standard("Close", #selector(NSWindow.performClose(_:)), "w"),
+        NSApp.windowsMenu = add(tr("Window"), [
+            standard(tr("Minimize"), #selector(NSWindow.performMiniaturize(_:)), "m"),
+            standard(tr("Close"), #selector(NSWindow.performClose(_:)), "w"),
         ])
         return main
     }
@@ -238,8 +253,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
 extension PowerInfo {
     var summary: String {
-        if isCharging { return "\(percent)%, charging" }
-        return isPluggedIn ? "\(percent)%, plugged in" : "\(percent)%"
+        if isCharging { return tr("\(percent)%, charging") }
+        return isPluggedIn ? tr("\(percent)%, plugged in") : "\(percent)%"
     }
 
     var symbol: String {
@@ -257,21 +272,21 @@ extension PowerInfo {
 extension ControllerLink.Phase {
     var title: String {
         switch self {
-        case .idle: "Not Connected"
-        case .waiting: "Waiting for Controller"
-        case .searching: "Searching…"
-        case .connecting: "Connecting…"
-        case .reconnecting: "Reconnecting…"
+        case .idle: tr("Not Connected")
+        case .waiting: tr("Waiting for Controller")
+        case .searching: tr("Searching…")
+        case .connecting: tr("Connecting…")
+        case .reconnecting: tr("Reconnecting…")
         case .connected(let name, _): name
         }
     }
 
     var actionTitle: String {
         switch self {
-        case .idle: "Connect Controller"
-        case .waiting: "Stop Waiting"
-        case .searching, .connecting, .reconnecting: "Cancel"
-        case .connected: "Disconnect"
+        case .idle: tr("Connect Controller")
+        case .waiting: tr("Stop Waiting")
+        case .searching, .connecting, .reconnecting: tr("Cancel")
+        case .connected: tr("Disconnect")
         }
     }
 }

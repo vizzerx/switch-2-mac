@@ -16,13 +16,13 @@ struct ControllerDiagram: View {
         .aspectRatio(Artwork.size.width / Artwork.size.height, contentMode: .fit)
         .frame(maxWidth: 440)
         .accessibilityElement()
-        .accessibilityLabel("Controller")
+        .accessibilityLabel(tr("Controller"))
         .accessibilityValue(pressedNames(active))
     }
 
     private func pressedNames(_ active: InputMask) -> String {
         let names = PadButton.allCases.map(PadInput.button).filter(active.contains).map(\.title)
-        return names.isEmpty ? "Nothing pressed" : names.joined(separator: ", ")
+        return names.isEmpty ? tr("Nothing pressed") : names.joined(separator: ", ")
     }
 }
 
@@ -125,8 +125,8 @@ private struct Drawing {
         directionalPad()
         stick(.leftStick, .left, center: CGPoint(x: 165, y: 176), x: axes.leftX, y: axes.leftY)
         stick(.rightStick, .right, center: CGPoint(x: 454, y: 272), x: axes.rightX, y: axes.rightY)
-        readout("Left stick", axes.leftX, axes.leftY, at: 280)
-        readout("Right stick", axes.rightX, axes.rightY, at: 440)
+        readout(tr("Left stick"), axes.leftX, axes.leftY, at: 280)
+        readout(tr("Right stick"), axes.rightX, axes.rightY, at: 440)
     }
 
     private func button(
@@ -180,7 +180,7 @@ private struct Drawing {
             Text(name).font(.system(size: 14)).foregroundStyle(.secondary), at: CGPoint(x: position, y: 420)
         )
         context.draw(
-            Text("\(Double(x).formatted(style))  \(Double(y).formatted(style))")
+            Text(verbatim: "\(Double(x).formatted(style))  \(Double(y).formatted(style))")
                 .font(.system(size: 15).monospacedDigit()).foregroundStyle(.primary),
             at: CGPoint(x: position, y: 442)
         )

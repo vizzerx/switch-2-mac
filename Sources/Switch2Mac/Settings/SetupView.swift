@@ -1,3 +1,4 @@
+import Switch2Core
 import SwiftUI
 
 /// Walks through the permissions and the first connection.
@@ -10,8 +11,8 @@ struct SetupView: View {
             VStack(spacing: 8) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
                     .accessibilityHidden(true)
-                Text("Set Up \(AppInfo.name)").font(.title.bold())
-                Text("Two permissions, then your controller.").foregroundStyle(.secondary)
+                Text(tr("Set Up \(AppInfo.name)")).font(.title.bold())
+                Text(tr("Two permissions, then your controller.")).foregroundStyle(.secondary)
             }
             VStack(spacing: 0) {
                 accessibility
@@ -23,9 +24,9 @@ struct SetupView: View {
             .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 14))
             if model.needsSync { SyncHint() }
             HStack {
-                Text("You can come back here from Settings › General.").font(.callout).foregroundStyle(.secondary)
+                Text(tr("You can come back here from Settings › General.")).font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                Button(isComplete ? "Done" : "Later", action: close).keyboardShortcut(.defaultAction)
+                Button(isComplete ? tr("Done") : tr("Later"), action: close).keyboardShortcut(.defaultAction)
             }
         }
         .padding(24)
@@ -44,35 +45,35 @@ struct SetupView: View {
 
     private var accessibility: some View {
         SetupStep(
-            number: 1, title: "Accessibility", isDone: model.canPostKeys,
+            number: 1, title: tr("Accessibility"), isDone: model.canPostKeys,
             detail: model.hasRequestedKeys && !model.canPostKeys
-                ? "Turn on \(AppInfo.name) in the Accessibility list. This step completes by itself."
-                : "Lets the app press keys in your games."
+                ? tr("Turn on \(AppInfo.name) in the Accessibility list. This step completes by itself.")
+                : tr("Lets the app press keys in your games.")
         ) {
-            Button(model.hasRequestedKeys ? "Open System Settings" : "Allow…", action: model.requestKeyPermission)
+            Button(model.hasRequestedKeys ? tr("Open System Settings") : tr("Allow…"), action: model.requestKeyPermission)
         }
     }
 
     private var bluetooth: some View {
         SetupStep(
-            number: 2, title: "Bluetooth", isDone: model.bluetoothAccess == .allowed,
+            number: 2, title: tr("Bluetooth"), isDone: model.bluetoothAccess == .allowed,
             detail: model.bluetoothAccess == .denied
-                ? "Turn on \(AppInfo.name) in the Bluetooth list."
-                : "Connects to the controller."
+                ? tr("Turn on \(AppInfo.name) in the Bluetooth list.")
+                : tr("Connects to the controller.")
         ) {
-            Button(model.bluetoothAccess == .denied ? "Open System Settings" : "Allow…", action: model.requestBluetooth)
+            Button(model.bluetoothAccess == .denied ? tr("Open System Settings") : tr("Allow…"), action: model.requestBluetooth)
         }
     }
 
     private var controller: some View {
         SetupStep(
-            number: 3, title: model.isConnected ? model.phase.title : "Controller", isDone: model.isConnected,
-            detail: model.isConnected ? "Connected. Hold SYNC again each time you want to reconnect."
-                : model.phase == .idle ? model.connectionError ?? "Press Connect, then hold the small SYNC button on the controller."
-                : "Hold the small SYNC button on the controller until its lights sweep. Other buttons only call the console."
+            number: 3, title: model.isConnected ? model.phase.title : tr("Controller"), isDone: model.isConnected,
+            detail: model.isConnected ? tr("Connected. Hold SYNC again each time you want to reconnect.")
+                : model.phase == .idle ? model.connectionError ?? tr("Press Connect, then hold the small SYNC button on the controller.")
+                : tr("Hold the small SYNC button on the controller until its lights sweep. Other buttons only call the console.")
         ) {
             if model.phase != .idle { ProgressView().controlSize(.small) }
-            Button(model.phase == .idle ? "Connect" : "Cancel", action: model.toggleConnection)
+            Button(model.phase == .idle ? tr("Connect") : tr("Cancel"), action: model.toggleConnection)
                 .disabled(model.bluetoothAccess != .allowed)
         }
     }
@@ -91,7 +92,7 @@ private struct SetupStep<Action: View>: View {
                 .font(.system(size: 26))
                 .foregroundStyle(isDone ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
                 .frame(width: 28)
-                .accessibilityLabel(isDone ? "Done" : "Step \(number)")
+                .accessibilityLabel(isDone ? tr("Done") : tr("Step \(number)"))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline)
                 Text(detail).font(.callout).foregroundStyle(.secondary)

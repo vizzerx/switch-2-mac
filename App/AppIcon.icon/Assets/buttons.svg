@@ -1,8 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <g transform="translate(0 -88)">
   <g fill="#ff5a36">
     <circle cx="690" cy="388" r="24"/>
     <circle cx="690" cy="484" r="24"/>
     <circle cx="642" cy="436" r="24"/>
     <circle cx="738" cy="436" r="24"/>
   </g>
+</g>
 </svg>

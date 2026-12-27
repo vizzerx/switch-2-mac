@@ -39,6 +39,7 @@ VERSION="${VERSION:-$(plist "Print CFBundleShortVersionString")}"
 plist "Set CFBundleShortVersionString $VERSION"
 plist "Set CFBundleVersion $VERSION"  # what Sparkle compares
 
+cp -R App/*.lproj "$CONTENTS/Resources/"
 cp LICENSE "$CONTENTS/Resources/LICENSE"
 for component in Sparkle SettingsKit; do
     cp ".build/checkouts/$component/LICENSE" "$CONTENTS/Resources/$component-LICENSE"

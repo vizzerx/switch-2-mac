@@ -8,9 +8,13 @@ struct SettingsView: SettingsContainer {
     let showSetup: () -> Void
     @State private var live = LiveInput()
     @State private var recorder = KeyRecorder()
+    /// Outlives the pages, which are made anew when the language changes.
+    @State private var lastPage: UUID?
 
     var body: some View {
-        SettingsHost(container: self) { SettingsWindow(context: $0, model: model) }
+        SettingsHost(container: self) { SettingsWindow(context: $0, model: model, lastPage: $lastPage) }
+            // The index keeps the titles it was made with
+            .id(Localization.shared.choice)
             .environment(live)
             .environment(recorder)
             .task(id: model.isConnected) { await live.follow(model) }
@@ -19,22 +23,26 @@ struct SettingsView: SettingsContainer {
 
     var settingsBody: some SettingsContent {
         SettingsSection {
-            SettingsPage("Controller", systemImage: "gamecontroller.fill") {
+            SettingsPage(tr("Controller"), systemImage: "gamecontroller.fill") {
                 ControllerPage(model: model)
             }
+            .settingsID("controller")
             .settingsTags(["bluetooth", "connect", "pair", "test", "sticks"])
-            SettingsPage("General", systemImage: "gearshape.fill") {
+            SettingsPage(tr("General"), systemImage: "gearshape.fill") {
                 GeneralPage(model: model, showSetup: showSetup)
             }
-            SettingsPage("Analog Output", systemImage: "dot.radiowaves.left.and.right") {
+            .settingsID("general")
+            SettingsPage(tr("Analog Output"), systemImage: "dot.radiowaves.left.and.right") {
                 AnalogOutputPage(model: model)
             }
+            .settingsID("analog")
             .settingsTags(["dsu", "cemuhook", "emulator", "dolphin", "cemu", "ryujinx"])
         }
-        SettingsSection("Layouts") {
-            SettingsPage("Default", systemImage: "keyboard.fill") {
+        SettingsSection(tr("Layouts")) {
+            SettingsPage(tr("Default"), systemImage: "keyboard.fill") {
                 LayoutContent(model: model, profileID: nil)
             }
+            .settingsID("default")
             .settingsTags(["mapping", "buttons", "keys"])
             ForEach(model.configuration.profiles) { profile in
                 SettingsPage(profile.name, systemImage: "app.fill") {
@@ -45,7 +53,8 @@ struct SettingsView: SettingsContainer {
             }
         }
         SettingsSection {
-            SettingsPage("About", systemImage: "info.circle.fill") { AboutPage(model: model) }
+            SettingsPage(tr("About"), systemImage: "info.circle.fill") { AboutPage(model: model) }
+                .settingsID("about")
                 .settingsTags(["license", "credits", "version"])
         }
     }
@@ -54,13 +63,14 @@ struct SettingsView: SettingsContainer {
 private struct SettingsWindow: View {
     let context: SettingsPresentationContext
     let model: AppModel
+    @Binding var lastPage: UUID?
     /// Name of a profile just added, opened once its page is indexed.
     @State private var newProfile: String?
 
     var body: some View {
         NavigationSplitView {
             sidebar
-                .searchable(text: context.searchText, placement: .sidebar, prompt: "Search")
+                .searchable(text: context.searchText, placement: .sidebar, prompt: tr("Search"))
                 .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 320)
         } detail: {
             if let page = context.selectedGroup.wrappedValue {
@@ -68,6 +78,7 @@ private struct SettingsWindow: View {
             }
         }
         .task(id: pages.map(\.id)) { selectPage() }
+        .onChange(of: context.selectedGroup.wrappedValue?.id) { _, id in if let id { lastPage = id } }
     }
 
     private var pages: [SettingsNode] { context.nodes.flatMap { $0.children ?? [] } }
@@ -91,9 +102,9 @@ private struct SettingsWindow: View {
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack {
-                Menu("Add Profile", systemImage: "plus") {
-                    Button("New Profile", action: addProfile)
-                    Button("Import…") { newProfile = model.importProfiles() ?? newProfile }
+                Menu(tr("Add Profile"), systemImage: "plus") {
+                    Button(tr("New Profile"), action: addProfile)
+                    Button(tr("Import…")) { newProfile = model.importProfiles() ?? newProfile }
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
@@ -135,24 +146,29 @@ private struct SettingsWindow: View {
         }
     }
 
-    /// Marks the layout in use. A profile may share its name with another page, so the section counts too.
+    /// Marks the layout in use. By position, as any page may share its title.
     private func isActive(_ page: SettingsNode) -> Bool {
-        page.title == model.activeProfileName && layouts.contains { $0.id == page.id }
+        let index = model.configuration.profiles.firstIndex { $0.id == model.activeProfileID }.map { $0 + 1 } ?? 0
+        return layouts.indices.contains(index) && layouts[index].id == page.id
     }
 
-    private var layouts: [SettingsNode] { context.nodes.first { $0.title == "Layouts" }?.children ?? [] }
+    /// The default layout, then the profiles.
+    private var layouts: [SettingsNode] {
+        context.nodes.first { ($0.children ?? []).contains { $0.systemImage == "keyboard.fill" } }?.children ?? []
+    }
 
     private func addProfile() {
-        let name = model.configuration.availableName("New Profile")
+        let name = model.configuration.availableName(tr("New Profile"))
         newProfile = name
         model.update { $0.profiles.append(Profile(name: name)) }
     }
 
     /// Opens a page just added, or the first one when the selected page is gone.
     private func selectPage() {
-        let added = layouts.first { $0.title == newProfile }
+        let added = layouts.last { $0.title == newProfile }
         let current = pages.first { $0.id == context.selectedGroup.wrappedValue?.id }
-        guard let page = added ?? (current == nil ? pages.first : nil) else { return }
+        let fallback = pages.first { $0.id == lastPage } ?? pages.first
+        guard let page = added ?? (current == nil ? fallback : nil) else { return }
         newProfile = nil
         context.open(SettingsDestination(pageIDs: [page.id]), style: .split)
     }
@@ -195,8 +211,8 @@ private struct PageLabel: View {
                 Image(systemName: "checkmark")
                     .font(.caption.bold())
                     .foregroundStyle(.secondary)
-                    .help("Layout in use")
-                    .accessibilityLabel("In use")
+                    .help(tr("Layout in use"))
+                    .accessibilityLabel(tr("In use"))
             }
         }
     }

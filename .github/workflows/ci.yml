@@ -13,6 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift test
+      - run: ./scripts/check_translations.sh
       - run: ./scripts/build_app.sh
 
   lint:

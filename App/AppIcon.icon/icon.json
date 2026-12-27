@@ -9,7 +9,8 @@
     {
       "layers" : [
         { "image-name" : "buttons.svg", "name" : "buttons" },
-        { "image-name" : "controls.svg", "name" : "controls" }
+        { "image-name" : "controls.svg", "name" : "controls" },
+        { "image-name" : "numeral.svg", "name" : "numeral" }
       ],
       "shadow" : { "kind" : "none", "opacity" : 0.5 },
       "specular" : false,

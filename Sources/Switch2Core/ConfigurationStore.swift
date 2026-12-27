@@ -47,8 +47,7 @@ public struct ConfigurationStore {
             needsBackup = true
             return LoadResult(
                 configuration: .standard,
-                error: "Could not use \(file.lastPathComponent), so the default layout applies. "
-                    + error.localizedDescription,
+                error: tr("Could not use \(file.lastPathComponent), so the default layout applies. \(error.localizedDescription)"),
                 wasImported: wasImported
             )
         }
@@ -77,7 +76,7 @@ public struct ConfigurationStore {
 
     private func readObject() throws -> Configuration.Object {
         guard let object = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? Configuration.Object
-        else { throw ConfigurationError("The file must contain a JSON object.") }
+        else { throw ConfigurationError(tr("The file must contain a JSON object.")) }
         return object
     }
 

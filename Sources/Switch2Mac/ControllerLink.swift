@@ -192,25 +192,30 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         Log.info("Search ended among \(seen.count) devices: "
             + seen.values.sorted().prefix(20).joined(separator: "; "))
         fail(hasStreamed
-            ? "Could not reconnect to the controller."
-            : "No controller found. Start the search, then hold the small SYNC button "
-                + "of the controller until its lights sweep.")
+            ? tr("Could not reconnect to the controller.")
+            : tr("No controller found. Start the search, then hold the small SYNC button of the controller until its lights sweep."))
     }
 
     private func handleUnavailable(_ state: CBManagerState) {
         switch state {
         case .unauthorized:
-            fail("macOS is blocking Bluetooth for this app. Allow it in System Settings › "
-                + "Privacy & Security › Bluetooth.")
+            fail(tr("macOS is blocking Bluetooth for this app. Allow it in System Settings › Privacy & Security › Bluetooth."))
         case .poweredOff:
-            guard isAutomatic else { return fail("Bluetooth is turned off.") }
+            guard isAutomatic else { return fail(tr("Bluetooth is turned off.")) }
             // Continues when Bluetooth is back on
             closeSession()
             hasStreamed = false
             setPhase(.waiting)
-            onEvent(.problem("Bluetooth is turned off."))
-        case .unsupported: fail("This Mac does not support Bluetooth LE.")
-        default: break  // unknown or resetting: the next state update continues
+            onEvent(.problem(tr("Bluetooth is turned off.")))
+        case .unsupported: fail(tr("This Mac does not support Bluetooth LE."))
+        case .resetting:
+            // Ends every connection, not always with a callback for it. The next
+            // state update searches again.
+            guard peripheral != nil else { return }
+            closeSession()
+            deadline = Date(timeIntervalSinceNow: Timing.reconnect)
+            setPhase(hasStreamed ? .reconnecting : isAutomatic ? .waiting : .searching)
+        default: break  // the next state update continues
         }
     }
 
@@ -224,7 +229,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         if !hasStreamed { setPhase(.connecting) }
         Log.info("Connecting to \(name) \(found.identifier)")
         central?.connect(found)
-        startTimer(Timing.connect) { $0.sessionFailed("The connection timed out.") }
+        startTimer(Timing.connect) { $0.sessionFailed(tr("The connection timed out.")) }
     }
 
     private func sessionFailed(_ reason: String) {
@@ -311,7 +316,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         case .probe(let uuids):
             Log.info("Unknown revision, probing \(uuids.joined(separator: ", "))")
             // Some firmwares only report changes, so an idle controller looks silent
-            onEvent(.notice("Unknown controller revision. Move the sticks while it is identified."))
+            onEvent(.notice(tr("Unknown controller revision. Move the sticks while it is identified.")))
             isProbing = true
             probes = uuids.compactMap(find)
             probeNext()
@@ -320,8 +325,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
 
     private func probeNext() {
         guard !probes.isEmpty else {
-            return fail("Connected, but the controller sent no readable input. Try again while moving "
-                + "the sticks. If it keeps failing, the log lists the controller's Bluetooth services.")
+            return fail(tr("Connected, but the controller sent no readable input. Try again while moving the sticks. If it keeps failing, the log lists the controller's Bluetooth services."))
         }
         subscribe(to: probes.removeFirst())
     }
@@ -332,7 +336,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         if isProbing {
             startTimer(Timing.probe) { $0.rejectProbe() }
         } else {
-            startTimer(Timing.discovery) { $0.sessionFailed("The controller did not start sending input.") }
+            startTimer(Timing.discovery) { $0.sessionFailed(tr("The controller did not start sending input.")) }
         }
     }
 
@@ -367,7 +371,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         guard let response = characteristic(ControllerIdentity.responseCharacteristic),
               characteristic(ControllerIdentity.commandCharacteristic) != nil
         else {
-            if wantsMotion { onEvent(.motion(.failed("This controller has no command channel."))) }
+            if wantsMotion { onEvent(.motion(.failed(tr("This controller has no command channel.")))) }
             return Log.info("No command channel; using the nominal stick range")
         }
         setup = .subscribing
@@ -425,7 +429,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         guard wantsMotion else { return stopMotion(.off) }
         guard let input, let characteristic = characteristic(ControllerIdentity.motionCharacteristic),
               characteristic !== input
-        else { return stopMotion(.failed("This controller does not offer motion data.")) }
+        else { return stopMotion(.failed(tr("This controller does not offer motion data."))) }
         motion = characteristic
         motionReports = 0
         let before = engine.snapshot.motionCount
@@ -436,7 +440,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
             let samples = link.engine.snapshot.motionCount - before
             Log.info("Motion check: \(link.motionReports) reports, \(samples) with motion, in \(Int(Timing.motionCheck)) s")
             guard samples > 0 else {
-                return link.stopMotion(.failed("The controller sent no motion data."))
+                return link.stopMotion(.failed(tr("The controller sent no motion data.")))
             }
             link.onEvent(.motion(.streaming))
             link.pollPower()
@@ -563,14 +567,14 @@ extension ControllerLink: CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, didConnect connected: CBPeripheral) {
         guard connected === peripheral else { return }
         connected.discoverServices(nil)
-        startTimer(Timing.discovery) { $0.sessionFailed("The controller did not list its services.") }
+        startTimer(Timing.discovery) { $0.sessionFailed(tr("The controller did not list its services.")) }
     }
 
     func centralManager(
         _ central: CBCentralManager, didFailToConnect failed: CBPeripheral, error: (any Error)?
     ) {
         guard failed === peripheral else { return }
-        sessionFailed(error?.localizedDescription ?? "The connection failed.")
+        sessionFailed(error?.localizedDescription ?? tr("The connection failed."))
     }
 
     func centralManager(
@@ -578,12 +582,12 @@ extension ControllerLink: CBCentralManagerDelegate {
     ) {
         guard dropped === peripheral else { return }
         guard case .connected = phase else {
-            return sessionFailed(error?.localizedDescription ?? "The controller disconnected.")
+            return sessionFailed(error?.localizedDescription ?? tr("The controller disconnected."))
         }
         Log.info("Connection dropped: \(error?.localizedDescription ?? "no reason given")")
         closeSession()
         deadline = Date(timeIntervalSinceNow: Timing.reconnect)
-        onEvent(.notice("Controller disconnected. Reconnecting…"))
+        onEvent(.notice(tr("Controller disconnected. Reconnecting…")))
         search()
     }
 }
@@ -593,7 +597,7 @@ extension ControllerLink: CBPeripheralDelegate {
         guard peripheral === self.peripheral else { return }
         let services = peripheral.services ?? []
         guard error == nil, !services.isEmpty else {
-            return sessionFailed(error?.localizedDescription ?? "The controller listed no services.")
+            return sessionFailed(error?.localizedDescription ?? tr("The controller listed no services."))
         }
         pendingServices = services.count
         for service in services { peripheral.discoverCharacteristics(nil, for: service) }

@@ -18,9 +18,9 @@ struct LayoutContent: SettingsContent {
                 }
             }
         }
-        SettingsSection("Sticks", footer: "How far a stick has to move before it presses its key.") {
+        SettingsSection(tr("Sticks"), footer: tr("How far a stick has to move before it presses its key.")) {
             ThresholdRow(model: model, profileID: profileID)
-                .indexed("Stick Threshold", tags: ["sensitivity", "deadzone"])
+                .indexed(tr("Stick Threshold"), tags: ["sensitivity", "deadzone"])
         }
     }
 }
@@ -30,15 +30,15 @@ struct InputGroup: Identifiable {
     let inputs: [PadInput]
     var id: String { title }
 
-    static let all = [
-        InputGroup(title: "Face Buttons", inputs: [.button(.a), .button(.b), .button(.x), .button(.y)]),
-        InputGroup(title: "D-Pad", inputs: [.button(.up), .button(.down), .button(.left), .button(.right)]),
-        InputGroup(title: "Shoulders and Triggers", inputs: [.button(.l), .button(.r), .button(.zl), .button(.zr)]),
-        InputGroup(title: "Left Stick", inputs: StickDirection.allCases.map { .stick(.left, $0) } + [.button(.leftStick)]),
-        InputGroup(title: "Right Stick", inputs: StickDirection.allCases.map { .stick(.right, $0) } + [.button(.rightStick)]),
-        InputGroup(title: "System", inputs: [.button(.plus), .button(.minus), .button(.home), .button(.capture), .button(.c)]),
-        InputGroup(title: "Back Buttons", inputs: [.button(.gl), .button(.gr)]),
-    ]
+    static var all: [InputGroup] { [
+        InputGroup(title: tr("Face Buttons"), inputs: [.button(.a), .button(.b), .button(.x), .button(.y)]),
+        InputGroup(title: tr("D-Pad"), inputs: [.button(.up), .button(.down), .button(.left), .button(.right)]),
+        InputGroup(title: tr("Shoulders and Triggers"), inputs: [.button(.l), .button(.r), .button(.zl), .button(.zr)]),
+        InputGroup(title: tr("Left Stick"), inputs: StickDirection.allCases.map { .stick(.left, $0) } + [.button(.leftStick)]),
+        InputGroup(title: tr("Right Stick"), inputs: StickDirection.allCases.map { .stick(.right, $0) } + [.button(.rightStick)]),
+        InputGroup(title: tr("System"), inputs: [.button(.plus), .button(.minus), .button(.home), .button(.capture), .button(.c)]),
+        InputGroup(title: tr("Back Buttons"), inputs: [.button(.gl), .button(.gr)]),
+    ] }
 }
 
 extension PadInput {
@@ -46,20 +46,32 @@ extension PadInput {
         switch self {
         case .button(let button):
             switch button {
-            case .up: "D-Pad Up"
-            case .down: "D-Pad Down"
-            case .left: "D-Pad Left"
-            case .right: "D-Pad Right"
+            case .up: tr("D-Pad Up")
+            case .down: tr("D-Pad Down")
+            case .left: tr("D-Pad Left")
+            case .right: tr("D-Pad Right")
             case .plus: "+"
             case .minus: "−"
             case .home: "Home"
             case .capture: "Capture"
-            case .leftStick: "Press Left Stick"
-            case .rightStick: "Press Right Stick"
+            case .leftStick: tr("Press Left Stick")
+            case .rightStick: tr("Press Right Stick")
             default: button.rawValue
             }
-        case .stick(let side, let direction):
-            "\(side == .left ? "Left" : "Right") Stick \(direction.rawValue.capitalized)"
+        case .stick(.left, let direction):
+            switch direction {
+            case .up: tr("Left Stick Up")
+            case .down: tr("Left Stick Down")
+            case .left: tr("Left Stick Left")
+            case .right: tr("Left Stick Right")
+            }
+        case .stick(.right, let direction):
+            switch direction {
+            case .up: tr("Right Stick Up")
+            case .down: tr("Right Stick Down")
+            case .left: tr("Right Stick Left")
+            case .right: tr("Right Stick Right")
+            }
         }
     }
 }
@@ -90,20 +102,20 @@ private struct BindingRow: View {
     var body: some View {
         LabeledContent {
             HStack(spacing: 6) {
-                if isInherited { Text("Default").font(.callout).foregroundStyle(.tertiary) }
+                if isInherited { Text(tr("Default")).font(.callout).foregroundStyle(.tertiary) }
                 Button(action: record) {
-                    Text(recorder.input == input ? "Press a key" : key?.label ?? "None")
+                    Text(recorder.input == input ? tr("Press a key") : key?.label ?? tr("None"))
                         .foregroundStyle(isInherited || key == nil ? .secondary : .primary)
                         .frame(minWidth: 88)
                 }
-                .accessibilityLabel("Key for \(input.title)")
-                .accessibilityValue(key?.label ?? "None")
-                Menu("More", systemImage: "ellipsis.circle") {
-                    Button("Change Key…", action: record)
-                    Button("No Key") { set(KeyBinding.unmapped) }
+                .accessibilityLabel(tr("Key for \(input.title)"))
+                .accessibilityValue(key?.label ?? tr("None"))
+                Menu(tr("More"), systemImage: "ellipsis.circle") {
+                    Button(tr("Change Key…"), action: record)
+                    Button(tr("No Key")) { set(KeyBinding.unmapped) }
                     if profileID != nil {
                         Divider()
-                        Button("Use Default Layout") { set(nil) }.disabled(isInherited)
+                        Button(tr("Use Default Layout")) { set(nil) }.disabled(isInherited)
                     }
                 }
                 .menuStyle(.borderlessButton)
@@ -146,17 +158,17 @@ private struct ThresholdRow: View {
     let profileID: Profile.ID?
 
     var body: some View {
-        LabeledContent("Threshold") {
+        LabeledContent(tr("Threshold")) {
             HStack {
                 Slider(value: value, in: KeyLayout.thresholdRange, step: 0.05)
                     .labelsHidden()
                     .frame(width: 180)
-                    .accessibilityLabel("Stick threshold")
+                    .accessibilityLabel(tr("Stick threshold"))
                 Text(value.wrappedValue, format: .percent.precision(.fractionLength(0)))
                     .monospacedDigit()
                     .frame(width: 40, alignment: .trailing)
                 if profileID != nil {
-                    Button("Use Default") { model.update { $0.editLayout(profileID) { $0.threshold = nil } } }
+                    Button(tr("Use Default")) { model.update { $0.editLayout(profileID) { $0.threshold = nil } } }
                         .disabled(model.configuration.layout(profileID).threshold == nil)
                 }
             }
@@ -180,14 +192,13 @@ struct ProfileDetails: SettingsContent {
 
     @SettingsContentBuilder
     var body: some SettingsContent {
-        SettingsSection("Profile") {
+        SettingsSection(tr("Profile")) {
             ProfileNameRow(model: model, profileID: profileID)
-                .indexed("Profile Name", tags: ["rename", "delete", "export", "share"])
+                .indexed(tr("Profile Name"), tags: ["rename", "delete", "export", "share"])
         }
-        SettingsSection("Apps", footer: "The profile is used while one of these apps is in front. "
-            + "Bundle IDs, app names and executable names all work.") {
+        SettingsSection(tr("Apps"), footer: tr("The profile is used while one of these apps is in front. Bundle IDs, app names and executable names all work.")) {
             ProfileAppsRows(model: model, profileID: profileID)
-                .indexed("Apps", tags: ["game", "match", "automatic"])
+                .indexed(tr("Apps"), tags: ["game", "match", "automatic"])
         }
     }
 }
@@ -202,20 +213,20 @@ private struct ProfileNameRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                TextField("Name", text: $name)
+                TextField(tr("Name"), text: $name)
                     .focused($isFocused)
                     .onSubmit(commit)
-                Button("Export…") { model.exportProfile(profileID) }
-                    .help("Saves this profile as a file to share")
-                Button("Delete…", role: .destructive) { isConfirmingDeletion = true }
+                Button(tr("Export…")) { model.exportProfile(profileID) }
+                    .help(tr("Saves this profile as a file to share"))
+                Button(tr("Delete…"), role: .destructive) { isConfirmingDeletion = true }
             }
             if let problem { Text(problem).font(.callout).foregroundStyle(.red) }
         }
         .onAppear { name = savedName }
         .onChange(of: savedName) { name = savedName }
         .onChange(of: isFocused) { if !isFocused { commit() } }
-        .confirmationDialog("Delete the profile “\(savedName)”?", isPresented: $isConfirmingDeletion) {
-            Button("Delete", role: .destructive) {
+        .confirmationDialog(tr("Delete the profile “\(savedName)”?"), isPresented: $isConfirmingDeletion) {
+            Button(tr("Delete"), role: .destructive) {
                 model.update { configuration in
                     configuration.profiles.removeAll { $0.id == profileID }
                     if configuration.mode == .profile(profileID) { configuration.mode = .automatic }
@@ -252,7 +263,7 @@ private struct ProfileAppsRows: View {
             HStack {
                 Text(name).textSelection(.enabled)
                 Spacer()
-                Button("Remove \(name)", systemImage: "minus.circle") {
+                Button(tr("Remove \(name)"), systemImage: "minus.circle") {
                     edit { $0.removeAll { $0 == name } }
                 }
                 .buttonStyle(.borderless)
@@ -260,24 +271,25 @@ private struct ProfileAppsRows: View {
             }
         }
         HStack {
-            TextField("Add App", text: $typedName, prompt: Text("Name or bundle ID"))
+            TextField(tr("Add App"), text: $typedName, prompt: Text(tr("Name or bundle ID")))
                 .onSubmit {
                     add(typedName)
                     typedName = ""
                 }
-            Menu("Choose") {
-                Section("Open Now") {
+            Menu(tr("Choose")) {
+                Section(tr("Open Now")) {
                     ForEach(runningApps, id: \.processIdentifier) { app in
                         Button(app.localizedName ?? "App") { add(app.profileIdentifiers.first) }
                     }
                 }
-                Button("Other…") { isChoosingApp = true }
+                Button(tr("Other…")) { isChoosingApp = true }
             }
             .fixedSize()
         }
         .fileImporter(isPresented: $isChoosingApp, allowedContentTypes: [.application, .unixExecutable]) { result in
             guard let url = try? result.get() else { return }
-            add(Bundle(url: url)?.bundleIdentifier ?? url.deletingPathExtension().lastPathComponent)
+            let name = url.pathExtension == "app" ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
+            add(Bundle(url: url)?.bundleIdentifier ?? name)
         }
     }
 

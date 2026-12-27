@@ -9,12 +9,12 @@ extension AppModel {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = profile.name.replacing("/", with: "-").replacing(":", with: "-") + ".json"
-        panel.message = "The file has every key of “\(profile.name)”, including those from the Default layout."
+        panel.message = tr("The file has every key of “\(profile.name)”, including those from the Default layout.")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try configuration.exportProfile(profile).write(to: url, options: .atomic)
         } catch {
-            Self.alert("Could not export “\(profile.name)”.", error.localizedDescription)
+            Self.alert(tr("Could not export “\(profile.name)”."), error.localizedDescription)
         }
     }
 
@@ -23,7 +23,7 @@ extension AppModel {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = true
-        panel.prompt = "Import"
+        panel.prompt = tr("Import")
         guard panel.runModal() == .OK else { return nil }
         var added: String?
         var problems: [String] = []
@@ -36,10 +36,10 @@ extension AppModel {
                 added = profile.name
                 problems += warnings.map { "\(profile.name): \($0)" }
             } catch {
-                problems.append("\(url.lastPathComponent) was not imported. \(error.localizedDescription)")
+                problems.append(tr("\(url.lastPathComponent) was not imported. \(error.localizedDescription)"))
             }
         }
-        if !problems.isEmpty { Self.alert("Some things could not be imported.", problems.joined(separator: "\n")) }
+        if !problems.isEmpty { Self.alert(tr("Some things could not be imported."), problems.joined(separator: "\n")) }
         return added
     }
 

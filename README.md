@@ -18,6 +18,7 @@ Desert. It installs beside the original and does not change its settings.
 - **Profiles as files**, to share the keys of a game.
 - **Factory stick calibration** read from the controller.
 - **An input test** that lights up each button on a drawing of the controller.
+- **English and Thai**, switched under Settings › General.
 - **Automatic updates** through Sparkle.
 
 ## Requirements
@@ -80,8 +81,15 @@ After editing it by hand, choose Reload under Settings › General. Logs are in
 
 ```bash
 swift test                                      # no controller or permissions needed
+./scripts/check_translations.sh                 # every text has a Thai translation
 ARCHS="arm64 x86_64" ./scripts/build_app.sh     # universal build
 ```
+
+### Translations
+
+Texts are written in English inside `tr("…")`, and `App/th.lproj/Localizable.strings` has the Thai ones.
+For another language, add a folder like it, list the language in `CFBundleLocalizations` in
+`App/Info.plist`, and add it to `Localization.Choice`.
 
 ### Releases
 
@@ -89,6 +97,8 @@ ARCHS="arm64 x86_64" ./scripts/build_app.sh     # universal build
 ./scripts/create_signing_identity.sh    # once
 ./scripts/make_release.sh 1.1.0         # writes dist/release, publishes nothing
 ```
+
+Releases are tagged `mac-v1.1.0`. Plain `v1.x` tags belong to the Python app.
 
 macOS ties the Accessibility permission to the app's signature. Sign every release with the same
 certificate, or users have to allow the app again after each update.
@@ -102,7 +112,8 @@ certificate; without the key, installed copies cannot be updated.
 | `Sources/Switch2Core` | Report decoding, calibration, layouts, key output, DSU server |
 | `Sources/Switch2Mac` | Bluetooth, menu bar item, settings window |
 | `tests/Switch2CoreTests` | Tests of the core |
-| `App` | Info.plist and the Icon Composer icon |
+| `App` | Info.plist, translations and the Icon Composer icon |
+| `design/icons` | The first icon and the other drafts |
 
 `Switch2Bridge.py`, `dsu_server.py` and their tests are the original Python app, kept as the reference
 for the rewrite. The Release workflow still builds that app.

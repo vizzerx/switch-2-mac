@@ -114,7 +114,7 @@ final class AppModel {
     private func switchToNextProfile() {
         update { $0.mode = $0.nextMode }
         let isAutomatic = configuration.mode == .automatic
-        banner.show(isAutomatic ? "Automatic" : activeProfileName, detail: isAutomatic ? activeProfileName : nil)
+        banner.show(isAutomatic ? tr("Automatic") : activeProfileName, detail: isAutomatic ? activeProfileName : nil)
     }
 
     /// Set after a button press that only called the console.
@@ -147,7 +147,7 @@ final class AppModel {
             if isConnected {
                 connectionError = nil
                 if !wasConnected {
-                    banner.show("Controller connected", detail: "Layout: \(activeProfileName)", style: .success)
+                    banner.show(tr("Controller connected"), detail: tr("Layout: \(activeProfileName)"), style: .success)
                 }
             } else {
                 isCalibrated = false
@@ -156,12 +156,12 @@ final class AppModel {
             }
         case .problem(let message):
             connectionError = message
-            if let message { notify("Not connected", message) }
+            if let message { notify(tr("Not connected"), message) }
         case .notice(let message):
-            notify("Controller", message)
+            notify(tr("Controller"), message)
         case .needsSync:
             needsSync = true
-            banner.show("Hold SYNC on the controller", detail: "Other buttons only call the console.", style: .warning)
+            banner.show(tr("Hold SYNC on the controller"), detail: tr("Other buttons only call the console."), style: .warning)
         case .foundInputCharacteristic(let uuid):
             update { $0.inputCharacteristic = uuid }
         case .calibrated:
@@ -180,7 +180,7 @@ final class AppModel {
     private func warnOfLowBattery(_ power: PowerInfo) {
         if power.isLow, !hasWarnedOfLowBattery {
             hasWarnedOfLowBattery = true
-            notify("Controller battery is low", "About \(power.percent)% left.", identifier: "battery")
+            notify(tr("Controller battery is low"), tr("About \(power.percent)% left."), identifier: "battery")
         } else if power.isPluggedIn || power.level >= 3 {
             hasWarnedOfLowBattery = false
         }
@@ -229,7 +229,7 @@ final class AppModel {
             try store.save(configuration)
             configurationIssue = nil
         } catch {
-            configurationIssue = "Could not save the settings. \(error.localizedDescription)"
+            configurationIssue = tr("Could not save the settings. \(error.localizedDescription)")
             Log.error(configurationIssue!)
         }
     }
@@ -244,8 +244,9 @@ final class AppModel {
 
     // MARK: Profiles
 
+    /// For display: the default layout has a translated name.
     var activeProfileName: String {
-        configuration.profiles.first { $0.id == activeProfileID }?.name ?? Configuration.defaultLayoutName
+        configuration.profiles.first { $0.id == activeProfileID }?.name ?? tr("Default")
     }
 
     private func observeSystem() {
@@ -284,7 +285,7 @@ final class AppModel {
         let profile = configuration.profile(forApp: frontmostIdentifiers)
         if profile?.id != activeProfileID {
             activeProfileID = profile?.id
-            Log.info("Profile: \(activeProfileName) (in front: \(frontmostIdentifiers.joined(separator: " / ")))")
+            Log.info("Profile: \(profile?.name ?? Configuration.defaultLayoutName) (in front: \(frontmostIdentifiers.joined(separator: " / ")))")
         }
         engine.setLayout(configuration.resolvedLayout(for: profile))
     }

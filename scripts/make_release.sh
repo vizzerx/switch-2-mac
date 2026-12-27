@@ -8,6 +8,8 @@ cd "$(dirname "$0")/.."
 VERSION="${1:?usage: make_release.sh VERSION}"
 FOLDER="${OUTPUT:-dist}/release"
 REPOSITORY="https://github.com/vizzerx/switch-2-mac"
+# The tags v1.0.0 to v1.5.0-beta.1 are the Python app's
+TAG="mac-v$VERSION"
 
 VERSION="$VERSION" ARCHS="${ARCHS:-arm64 x86_64}" ./scripts/build_app.sh
 rm -rf "$FOLDER"
@@ -17,9 +19,9 @@ ditto -c -k --keepParent "${OUTPUT:-dist}/Switch 2 Mac.app" "$FOLDER/Switch-2-Ma
 KEY=()
 if [ -n "${ED_KEY_FILE:-}" ]; then KEY=(--ed-key-file "$ED_KEY_FILE"); fi
 .build/artifacts/sparkle/Sparkle/bin/generate_appcast ${KEY[@]+"${KEY[@]}"} \
-    --download-url-prefix "${DOWNLOAD_PREFIX:-$REPOSITORY/releases/download/v$VERSION/}" \
+    --download-url-prefix "${DOWNLOAD_PREFIX:-$REPOSITORY/releases/download/$TAG/}" \
     --link "$REPOSITORY" "$FOLDER"
 grep -q "sparkle:edSignature" "$FOLDER/appcast.xml"
 
 echo "Ready in $FOLDER. To publish:"
-echo "  gh release create v$VERSION -R vizzerx/switch-2-mac $FOLDER/*.zip $FOLDER/appcast.xml"
+echo "  gh release create $TAG -R vizzerx/switch-2-mac --target $(git rev-parse HEAD) --title \"Switch 2 Mac $VERSION\" $FOLDER/*.zip $FOLDER/appcast.xml"

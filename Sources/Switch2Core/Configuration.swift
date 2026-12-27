@@ -117,10 +117,10 @@ public struct Configuration: Equatable, Sendable {
 
     /// Why `name` cannot be used for a profile, or nil when it can.
     public func problem(withName name: String, for id: Profile.ID?) -> String? {
-        if name.isEmpty { return "Enter a name." }
-        if name == Self.automaticName || name == Self.defaultLayoutName { return "“\(name)” is reserved." }
+        if name.isEmpty { return tr("Enter a name.") }
+        if name == Self.automaticName || name == Self.defaultLayoutName { return tr("“\(name)” is reserved.") }
         if profiles.contains(where: { $0.name == name && $0.id != id }) {
-            return "Another profile is called “\(name)”."
+            return tr("Another profile is called “\(name)”.")
         }
         return nil
     }
@@ -158,20 +158,19 @@ extension Configuration {
             if let enabled = boolean(enabled) {
                 result.configuration.dsu.isEnabled = enabled
             } else {
-                warnings.append("“dsu.enabled” must be true or false; using true.")
+                warnings.append(tr("“dsu.enabled” must be true or false; using true."))
             }
         }
         if let host = dsu["host"] as? String { result.configuration.dsu.host = host }
         if !result.configuration.dsu.isLocalOnly {
-            warnings.append("The DSU server listens on \(result.configuration.dsu.host), so other "
-                + "machines on the network can read the controller. Use 127.0.0.1 unless you want that.")
+            warnings.append(tr("The DSU server listens on \(result.configuration.dsu.host), so other machines on the network can read the controller. Use 127.0.0.1 unless you want that."))
         }
         if let value = dsu["port"] {
-            guard let port = number(value) else { throw ConfigurationError("“dsu.port” must be a number.") }
+            guard let port = number(value) else { throw ConfigurationError(tr("“dsu.port” must be a number.")) }
             if DSU.portRange.contains(Int(clamping: Int64(port.rounded()))) {
                 result.configuration.dsu.port = UInt16(port.rounded())
             } else {
-                warnings.append("DSU port \(value) is out of range; using \(DSU.defaultPort).")
+                warnings.append(tr("DSU port \(String(describing: value)) is out of range; using \(String(DSU.defaultPort))."))
             }
         }
 
@@ -179,7 +178,7 @@ extension Configuration {
             if let motion = boolean(motion) {
                 result.configuration.sendsMotion = motion
             } else {
-                warnings.append("“dsu.motion” must be true or false; using false.")
+                warnings.append(tr("“dsu.motion” must be true or false; using false."))
             }
         }
 
@@ -190,14 +189,14 @@ extension Configuration {
             if let button = (value as? String).flatMap(PadButton.init) {
                 result.configuration.nextProfileButton = button
             } else {
-                warnings.append("“shortcuts.next_profile” must be a button name or null; using C.")
+                warnings.append(tr("“shortcuts.next_profile” must be a button name or null; using C."))
             }
         }
 
         let ble = try object("ble", in: json)
         result.configuration.inputCharacteristic = text("ble.input_char", ble["input_char"], &warnings)
         if let uuid = result.configuration.inputCharacteristic, UUID(uuidString: uuid) == nil {
-            warnings.append("“ble.input_char” is not a 128-bit UUID; ignoring “\(uuid)”.")
+            warnings.append(tr("“ble.input_char” is not a 128-bit UUID; ignoring “\(uuid)”."))
             result.configuration.inputCharacteristic = nil
         }
         result.configuration.controllerAddress = text("ble.address", ble["address"], &warnings)
@@ -205,7 +204,7 @@ extension Configuration {
             if let automatic = boolean(automatic) {
                 result.configuration.connectsAutomatically = automatic
             } else {
-                warnings.append("“ble.auto_connect” must be true or false; using true.")
+                warnings.append(tr("“ble.auto_connect” must be true or false; using true."))
             }
         }
 
@@ -213,7 +212,7 @@ extension Configuration {
             if let profiles = profiles as? Object {
                 parseProfiles(profiles, order: json["profile_order"] as? [String] ?? [], &result, &warnings)
             } else {
-                warnings.append("“profiles” must be an object; ignoring it.")
+                warnings.append(tr("“profiles” must be an object; ignoring it."))
             }
         }
 
@@ -224,7 +223,7 @@ extension Configuration {
             if let profile = result.configuration.profiles.first(where: { $0.name == name as? String }) {
                 result.configuration.mode = .profile(profile.id)
             } else {
-                warnings.append("Unknown active profile; following the frontmost app.")
+                warnings.append(tr("Unknown active profile; following the frontmost app."))
             }
         }
         result.warnings = warnings
@@ -243,17 +242,17 @@ extension Configuration {
                     throw ConfigurationError(problem)
                 }
                 guard let json = profiles[name] as? Object else {
-                    throw ConfigurationError("It must be an object.")
+                    throw ConfigurationError(tr("It must be an object."))
                 }
                 guard let match = (json["match"] ?? [String]()) as? [String] else {
-                    throw ConfigurationError("“match” must be a list of app names or bundle IDs.")
+                    throw ConfigurationError(tr("“match” must be a list of app names or bundle IDs."))
                 }
                 var layoutWarnings: [String] = []
                 let layout = try layout(from: json, isBase: false, warnings: &layoutWarnings)
-                warnings += layoutWarnings.map { "Profile \(name): \($0)" }
+                warnings += layoutWarnings.map { tr("Profile \(name): \($0)") }
                 result.configuration.profiles.append(Profile(name: name, match: match, layout: layout))
             } catch {
-                warnings.append("Profile \(name) was ignored. \(error.localizedDescription)")
+                warnings.append(tr("Profile \(name) was ignored. \(error.localizedDescription)"))
                 result.skippedProfiles.insert(name)
             }
         }
@@ -261,31 +260,31 @@ extension Configuration {
 
     private static func layout(from json: Object, isBase: Bool, warnings: inout [String]) throws -> KeyLayout {
         var layout = KeyLayout()
-        func read(_ values: Object, _ what: String, _ input: (String) -> PadInput?) throws {
+        func read(_ values: Object, _ input: (String) -> PadInput?) throws {
             for (name, value) in values.sorted(by: { $0.key < $1.key }) {
                 guard let input = input(name) else {
-                    warnings.append("Unknown \(what) “\(name)” was ignored.")
+                    warnings.append(tr("Unknown input “\(name)” was ignored."))
                     continue
                 }
                 layout.bindings[input] = try binding(value, warnings: &warnings)
             }
         }
 
-        try read(object("buttons", in: json), "button") { PadButton(rawValue: $0).map(PadInput.button) }
+        try read(object("buttons", in: json)) { PadButton(rawValue: $0).map(PadInput.button) }
         let sticks = try object("sticks", in: json)
         for side in StickSide.allCases {
-            try read(object(side.rawValue, in: sticks), "\(side.rawValue) stick direction") {
+            try read(object(side.rawValue, in: sticks)) {
                 StickDirection(rawValue: $0).map { .stick(side, $0) }
             }
         }
         if let value = sticks["threshold"] {
             guard let threshold = number(value) else {
-                throw ConfigurationError("“sticks.threshold” must be a number.")
+                throw ConfigurationError(tr("“sticks.threshold” must be a number."))
             }
             let range = KeyLayout.thresholdRange
             let clamped = min(max(threshold, range.lowerBound), range.upperBound)
             if clamped != threshold {
-                warnings.append("Stick threshold \(threshold) is out of range; using \(clamped).")
+                warnings.append(tr("Stick threshold \(String(threshold)) is out of range; using \(String(clamped))."))
             }
             layout.threshold = clamped
         } else if isBase {
@@ -297,20 +296,20 @@ extension Configuration {
     private static func binding(_ value: Any, warnings: inout [String]) throws -> KeyBinding {
         if value is NSNull { return .unmapped }
         guard let token = value as? String else {
-            throw ConfigurationError("A key must be text or null, not \(value).")
+            throw ConfigurationError(tr("A key must be text or null, not \(String(describing: value))."))
         }
         if token == "<none>" { return .unmapped }
         if let key = Key(token: token) { return .key(key) }
         if token.count == 1 {
-            warnings.append("“\(token)” is not on an ANSI keyboard, so its input is unmapped.")
+            warnings.append(tr("“\(token)” is not on an ANSI keyboard, so its input is unmapped."))
             return .unmapped
         }
-        throw ConfigurationError("Unknown key “\(token)”.")
+        throw ConfigurationError(tr("Unknown key “\(token)”."))
     }
 
     private static func object(_ name: String, in json: Object) throws -> Object {
         guard let value = json[name] else { return [:] }
-        guard let object = value as? Object else { throw ConfigurationError("“\(name)” must be an object.") }
+        guard let object = value as? Object else { throw ConfigurationError(tr("“\(name)” must be an object.")) }
         return object
     }
 
@@ -329,7 +328,7 @@ extension Configuration {
     private static func text(_ name: String, _ value: Any?, _ warnings: inout [String]) -> String? {
         guard let value, !(value is NSNull) else { return nil }
         guard let string = value as? String else {
-            warnings.append("“\(name)” must be text or null; ignoring it.")
+            warnings.append(tr("“\(name)” must be text or null; ignoring it."))
             return nil
         }
         let trimmed = string.trimmingCharacters(in: .whitespaces).lowercased()
@@ -399,17 +398,17 @@ extension Configuration {
     /// `fallbackName` is for files without one.
     public func importProfile(_ data: Data, fallbackName: String) throws -> (profile: Profile, warnings: [String]) {
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? Object else {
-            throw ConfigurationError("This is not a profile file.")
+            throw ConfigurationError(tr("This is not a profile file."))
         }
         guard json["profiles"] == nil else {
-            throw ConfigurationError("This is a whole settings file, not a single profile.")
+            throw ConfigurationError(tr("This is a whole settings file, not a single profile."))
         }
         guard let match = (json["match"] ?? [String]()) as? [String] else {
-            throw ConfigurationError("“match” must be a list of app names or bundle IDs.")
+            throw ConfigurationError(tr("“match” must be a list of app names or bundle IDs."))
         }
         var warnings: [String] = []
         let layout = try Self.layout(from: json, isBase: false, warnings: &warnings)
-        guard !layout.bindings.isEmpty else { throw ConfigurationError("The file has no keys in it.") }
+        guard !layout.bindings.isEmpty else { throw ConfigurationError(tr("The file has no keys in it.")) }
         let name = [json["name"] as? String ?? "", fallbackName, "Profile"]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }!
         return (Profile(name: availableName(name), match: match, layout: layout), warnings)

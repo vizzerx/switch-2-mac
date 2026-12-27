@@ -218,6 +218,8 @@ public final class InputEngine: Sendable {
             state.shortcut.phase = .up
             state.shortcut.generation += 1
         }
+        // Emulators would go on with the last buttons and sticks otherwise
+        dsu?.push(InputMask(), StickAxes())
     }
 
     private func release(_ state: inout State) {

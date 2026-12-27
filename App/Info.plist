@@ -16,6 +16,11 @@
 	<string>io.github.vizzerx.switch-2-mac</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>th</string>
+	</array>
 	<key>CFBundleName</key>
 	<string>Switch 2 Mac</string>
 	<key>CFBundlePackageType</key>

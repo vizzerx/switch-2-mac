@@ -204,6 +204,19 @@ private func hasValidHeader(_ packet: [UInt8], type: UInt32) -> Bool {
         #expect(abs(sliding.pitch - 1.9) < 0.1)
     }
 
+    @Test func disconnectLetsGoOfEverything() async throws {
+        server.setConnected(true)
+        try await subscribe()
+        let engine = InputEngine(
+            layout: Configuration.standard.defaultLayout.resolved(), output: RecordingOutput(), dsu: server
+        )
+        engine.process(report(.a, lx: 4095))
+        #expect(try #require(client.receive())[37] == 0x20)
+        engine.reset()
+        let last = try #require(client.receive())
+        #expect(last[36] == 0 && last[37] == 0 && last[40..<44].allSatisfy { $0 == 128 })
+    }
+
     @Test func reportsWithoutMotionAreIgnored() {
         let engine = InputEngine(layout: Configuration.standard.defaultLayout.resolved(), output: RecordingOutput())
         #expect(!engine.processMotion([UInt8](repeating: 0, count: 63)))
