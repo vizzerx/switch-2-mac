@@ -150,6 +150,27 @@ The `"ble"` section holds two advanced settings:
 
 Invalid JSON falls back to defaults and the menubar surfaces the parse error. Unknown button names or stick directions (typos) are reported via a notification instead of being silently ignored. Two inputs may share the same key: the key is only released once both are released.
 
+### Per-game profiles
+
+Games rarely agree on their keyboard layout. Add a `"profiles"` section to `mappings.json` to give each game its own:
+
+```json
+"active_profile": "auto",
+"profiles": {
+  "My Game": {
+    "match": ["com.example.mygame", "My Game"],
+    "buttons": { "A": "e", "B": "<backspace>" },
+    "sticks": { "right": { "up": "<up>", "down": "<down>", "left": "<left>", "right": "<right>" } }
+  }
+}
+```
+
+- `match` lists the apps the profile is for: bundle ID, app name or executable name, compared in full and ignoring case. While one of them is frontmost the profile is used; any other app gets the default layout (the top-level `"buttons"` and `"sticks"`).
+- A profile only needs what differs: anything left out comes from the default layout.
+- **Profile** in the menubar shows the one in use and lets you force one instead of **Automatic**. The choice is saved as `"active_profile"`.
+
+To find what to put in `match`, bring the game to the front and open **Button Mapping…**: the *App in front* line lists its names.
+
 ### Multi-controller and multiple instances
 
 To run multiple controllers simultaneously, launch separate instances of the app with `--config` pointing to different mapping files:

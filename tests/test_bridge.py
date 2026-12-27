@@ -74,6 +74,42 @@ m3 = M()
 ok = m3.load()
 check("first launch writes default + ok True", ok is True and S2B.MAPPINGS_FILE.exists())
 
+# ============ per-game profiles ============
+print("== profiles ==")
+cfg = json.loads(json.dumps(M.DEFAULT))
+cfg["profiles"] = {
+    "Game One": {"match": ["com.example.One", "one"], "buttons": {"A": "e"},
+                 "sticks": {"right": {"up": "<up>"}}},
+    "Broken": {"match": ["broken"], "buttons": {"A": "not-a-key"}},
+    "auto": {"match": ["x"]},
+}
+S2B.MAPPINGS_FILE.write_text(json.dumps(cfg))
+mp = M()
+check("profiles load", mp.load() is True)
+check("broken profile skipped, others kept", list(mp.profiles) == ["Game One"], mp.profiles)
+check("broken profile warned", "Broken" in (mp.last_warning or ""), mp.last_warning)
+check("starts on default", mp.active_profile == "Default" and mp.buttons["A"] == "z")
+check("matches bundle ID ignoring case", mp.select_profile(["COM.example.one"]) is True)
+check("profile overrides button", mp.buttons["A"] == "e")
+check("profile inherits button", mp.buttons["B"] == "x")
+check("profile overrides stick direction", mp.right_stick["up"] == S2B.Key.up)
+check("profile inherits stick direction", mp.right_stick["down"] == "k")
+check("same app -> no change", mp.select_profile(["one"]) is False)
+mp.load()
+check("reload keeps active profile", mp.active_profile == "Game One" and mp.buttons["A"] == "e")
+check("partial name does not match", mp.profile_for(["one more"]) == "Default")
+check("other app -> default", mp.select_profile(["Finder"]) and mp.buttons["A"] == "z")
+mp.set_profile_mode("Game One")
+check("manual choice ignores the app", mp.select_profile(["Finder"]) and mp.buttons["A"] == "e")
+mp2 = M()
+mp2.load()
+check("manual choice persisted", mp2.profile_mode == mp2.active_profile == "Game One")
+check("persisting keeps profiles", "Game One" in json.loads(S2B.MAPPINGS_FILE.read_text())["profiles"])
+cfg["active_profile"] = "Gone"
+mp2._apply(cfg)
+check("unknown active_profile -> auto", mp2.profile_mode == "auto")
+S2B.MAPPINGS_FILE.unlink()
+
 # ============ key ref-counting ============
 print("== _set_key ref counting ==")
 mm = M()

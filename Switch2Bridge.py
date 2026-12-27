@@ -57,6 +57,8 @@ except ImportError:
     except ImportError:
         pass
 
+from AppKit import NSWorkspace  # pyobjc Cocoa, already required by rumps
+
 from dsu_server import DSUServer
 
 SMAppService = None
@@ -285,12 +287,19 @@ class StickCalibration:
 # ============================================================
 
 class Mappings:
-    """User-editable button + stick mappings.
+    """User-editable button + stick mappings, with optional per-game profiles.
 
     Loaded from ~/Library/Application Support/Switch2Bridge/mappings.json.
     On first launch, the default mapping is written there so users can edit it.
     A value of null (or "<none>") leaves that button unmapped.
+
+    The top-level "buttons"/"sticks" are the default layout. Each entry of
+    "profiles" overrides it while one of the apps in its "match" list is
+    frontmost, or permanently when "active_profile" names it.
     """
+
+    AUTO = "auto"
+    DEFAULT_PROFILE = "Default"
 
     DEFAULT = {
         "version": 1,
@@ -358,6 +367,10 @@ class Mappings:
         # Consumed by the UI tick: error → alert, warning → notification
         self.last_error = None
         self.last_warning = None
+        self.profiles = {}  # name -> {"match": frozenset, "layout": tuple}
+        self.profile_mode = self.AUTO
+        self.active_profile = self.DEFAULT_PROFILE
+        self._default_layout = ({}, 0.5, {}, {})
 
     # --- IO ---
 
@@ -426,40 +439,14 @@ class Mappings:
 
         warnings = []
 
-        unknown = sorted(set(buttons) - self.BUTTON_NAMES)
-        if unknown:
-            warnings.append(f"Unknown button name(s) ignored: {', '.join(unknown)}")
-
-        self.buttons = {
-            name: self._parse_key(v)
-            for name, v in buttons.items() if name in self.BUTTON_NAMES
-        }
-
-        try:
-            threshold = float(sticks.get("threshold", 0.5))
-        except (TypeError, ValueError):
-            raise ValueError('"sticks.threshold" must be a number') from None
-        clamped = min(max(threshold, self.THRESHOLD_MIN), self.THRESHOLD_MAX)
-        if clamped != threshold:
-            warnings.append(f"Stick threshold {threshold} out of range, using {clamped}")
-        self.stick_threshold = clamped
-
-        parsed_sticks = {}
-        for side in ("left", "right"):
-            side_cfg = sticks.get(side, {})
-            if not isinstance(side_cfg, dict):
-                raise ValueError(f'"sticks.{side}" must be an object')
-            unknown = sorted(set(side_cfg) - self.STICK_DIRECTIONS)
-            if unknown:
-                warnings.append(
-                    f"Unknown {side} stick direction(s) ignored: {', '.join(unknown)}"
-                )
-            parsed_sticks[side] = {
-                d: self._parse_key(k)
-                for d, k in side_cfg.items() if d in self.STICK_DIRECTIONS
-            }
-        self.left_stick = parsed_sticks["left"]
-        self.right_stick = parsed_sticks["right"]
+        default_layout = self._parse_layout(buttons, sticks, warnings)
+        profiles = self._parse_profiles(cfg.get("profiles", {}), buttons, sticks, warnings)
+        mode = cfg.get("active_profile", self.AUTO)
+        if mode not in (self.AUTO, self.DEFAULT_PROFILE) and (
+            not isinstance(mode, str) or mode not in profiles
+        ):
+            warnings.append(f"Unknown active_profile {mode!r}; using {self.AUTO}")
+            mode = self.AUTO
 
         dsu = cfg.get("dsu", {})
         if not isinstance(dsu, dict):
@@ -493,8 +480,118 @@ class Mappings:
         self.input_char = self._parse_uuid(ble.get("input_char"), warnings)
         self.ble_address = self._parse_address(ble.get("address"), warnings)
 
+        self._default_layout = default_layout
+        self.profiles = profiles
+        self.profile_mode = mode
+        # keep the profile in use across a reload when it still exists
+        self._activate(self.active_profile if mode == self.AUTO else mode)
+
         if warnings:
             self.last_warning = "\n".join(warnings)
+
+    def _parse_layout(self, buttons, sticks, warnings, where=""):
+        """Validate one layout -> (buttons, threshold, left stick, right stick)."""
+        unknown = sorted(set(buttons) - self.BUTTON_NAMES)
+        if unknown:
+            warnings.append(f"{where}Unknown button name(s) ignored: {', '.join(unknown)}")
+        parsed_buttons = {
+            name: self._parse_key(v)
+            for name, v in buttons.items() if name in self.BUTTON_NAMES
+        }
+
+        try:
+            threshold = float(sticks.get("threshold", 0.5))
+        except (TypeError, ValueError):
+            raise ValueError('"sticks.threshold" must be a number') from None
+        clamped = min(max(threshold, self.THRESHOLD_MIN), self.THRESHOLD_MAX)
+        if clamped != threshold:
+            warnings.append(
+                f"{where}Stick threshold {threshold} out of range, using {clamped}"
+            )
+
+        parsed_sticks = {}
+        for side in ("left", "right"):
+            side_cfg = sticks.get(side, {})
+            if not isinstance(side_cfg, dict):
+                raise ValueError(f'"sticks.{side}" must be an object')
+            unknown = sorted(set(side_cfg) - self.STICK_DIRECTIONS)
+            if unknown:
+                warnings.append(
+                    f"{where}Unknown {side} stick direction(s) ignored: {', '.join(unknown)}"
+                )
+            parsed_sticks[side] = {
+                d: self._parse_key(k)
+                for d, k in side_cfg.items() if d in self.STICK_DIRECTIONS
+            }
+        return parsed_buttons, clamped, parsed_sticks["left"], parsed_sticks["right"]
+
+    def _parse_profiles(self, cfg, base_buttons, base_sticks, warnings):
+        """A broken profile is skipped with a warning: it must not take the
+        default layout and the other games down with it."""
+        if not isinstance(cfg, dict):
+            warnings.append('"profiles" must be an object, ignoring it')
+            return {}
+        # The base layout already reported its own typos
+        base_buttons = {k: v for k, v in base_buttons.items() if k in self.BUTTON_NAMES}
+        profiles = {}
+        for name, prof in cfg.items():
+            try:
+                if name in (self.AUTO, self.DEFAULT_PROFILE):
+                    raise ValueError("this name is reserved")
+                if not isinstance(prof, dict):
+                    raise ValueError("must be an object")
+                match = prof.get("match", [])
+                if not isinstance(match, list) or not all(isinstance(m, str) for m in match):
+                    raise ValueError('"match" must be a list of app names or bundle IDs')
+                buttons, sticks = prof.get("buttons", {}), prof.get("sticks", {})
+                if not isinstance(buttons, dict) or not isinstance(sticks, dict):
+                    raise ValueError('"buttons" and "sticks" must be objects')
+                # Anything a profile leaves out comes from the default layout
+                merged_sticks = {**base_sticks, **sticks}
+                for side in ("left", "right"):
+                    if isinstance(sticks.get(side), dict):
+                        merged_sticks[side] = {**base_sticks.get(side, {}), **sticks[side]}
+                layout = self._parse_layout(
+                    {**base_buttons, **buttons}, merged_sticks, warnings, f"Profile {name}: "
+                )
+            except ValueError as e:
+                warnings.append(f"Profile {name!r} ignored: {e}")
+                continue
+            profiles[name] = {
+                "match": frozenset(m.strip().casefold() for m in match if m.strip()),
+                "layout": layout,
+            }
+        return profiles
+
+    def _activate(self, name):
+        if name not in self.profiles:
+            name = self.DEFAULT_PROFILE
+        self.active_profile = name
+        layout = self.profiles[name]["layout"] if name in self.profiles else self._default_layout
+        self.buttons, self.stick_threshold, self.left_stick, self.right_stick = layout
+
+    def profile_for(self, app_ids):
+        """Profile to use while the app known by `app_ids` is frontmost."""
+        if self.profile_mode != self.AUTO:
+            return self.profile_mode
+        ids = {i.casefold() for i in app_ids if i}
+        for name, prof in self.profiles.items():
+            if prof["match"] & ids:
+                return name
+        return self.DEFAULT_PROFILE
+
+    def select_profile(self, app_ids):
+        """Activate the profile for the frontmost app. True when it changed."""
+        name = self.profile_for(app_ids)
+        if name == self.active_profile:
+            return False
+        self._activate(name)
+        return True
+
+    def set_profile_mode(self, mode):
+        """Pick a profile by hand, or AUTO to follow the frontmost app."""
+        self.profile_mode = mode
+        self._persist(None, "active_profile", mode, "active profile")
 
     def set_dsu_enabled(self, enabled):
         """Persist the DSU toggle back into mappings.json (best effort)."""
@@ -517,7 +614,7 @@ class Mappings:
             # the setting just won't persist until the file is fixed.
             log.exception("mappings.json unreadable, %s not persisted", what)
             return
-        target = cfg.get(section)
+        target = cfg if section is None else cfg.get(section)
         if not isinstance(target, dict):
             target = cfg[section] = {}
         target[key] = value
@@ -1226,6 +1323,21 @@ class ControllerBridge:
 # MENUBAR APP
 # ============================================================
 
+def frontmost_app_ids():
+    """Names a profile can match for the frontmost app: bundle ID, app name
+    and executable name (games started from a launcher often have no bundle)."""
+    app = NSWorkspace.sharedWorkspace().frontmostApplication()
+    if app is None:
+        return []
+    url = app.executableURL()
+    return [
+        str(i) for i in (
+            app.bundleIdentifier(), app.localizedName(),
+            url.lastPathComponent() if url is not None else None,
+        ) if i
+    ]
+
+
 class Switch2BridgeApp(rumps.App):
     """
     Menu items are constructed once, then mutated in place via .title.
@@ -1247,6 +1359,7 @@ class Switch2BridgeApp(rumps.App):
         self._status_item = rumps.MenuItem("○ Not connected")
         self._detail_item = rumps.MenuItem(" ")
         self._action_item = rumps.MenuItem("Connect Controller", callback=self._on_action)
+        self._profile_item = rumps.MenuItem("Profile")
         self._mapping_item = rumps.MenuItem("Button Mapping…", callback=self._show_mapping)
         self._reveal_item = rumps.MenuItem("Edit mappings file…", callback=self._reveal_mappings)
         self._reload_item = rumps.MenuItem("Reload mappings", callback=self._reload_mappings)
@@ -1262,6 +1375,7 @@ class Switch2BridgeApp(rumps.App):
             None,
             self._action_item,
             None,
+            self._profile_item,
             self._mapping_item,
             self._reveal_item,
             self._reload_item,
@@ -1273,6 +1387,8 @@ class Switch2BridgeApp(rumps.App):
             self._version_item,
             self._quit_item,
         ]
+        self._profile_choices = {}  # mode -> menu item
+        self._build_profile_menu()
         self._sync_dsu()
         self._sync_login_item()
         # packets/s: sampled by the UI tick
@@ -1350,6 +1466,8 @@ class Switch2BridgeApp(rumps.App):
             self._check_accessibility()
             self._surface_mappings_messages()
 
+        self._sync_profile()
+
         err = self.bridge.take_error()
         if err:
             log.warning("user-visible bridge error: %s", err)
@@ -1388,6 +1506,48 @@ class Switch2BridgeApp(rumps.App):
                     detail += f" · DSU: {n} client{'s' if n > 1 else ''}"
             self._detail_item.title = detail
 
+    # --- profiles ---
+
+    def _build_profile_menu(self):
+        """Fill the Profile submenu. Only at launch and on reload, never on a tick."""
+        if self._profile_choices:
+            self._profile_item.clear()
+        m = self.mappings
+        self._profile_choices = {}
+        for mode in (m.AUTO, m.DEFAULT_PROFILE, *m.profiles):
+            title = "Automatic (by app)" if mode == m.AUTO else mode
+            item = rumps.MenuItem(
+                title, callback=lambda _, mode=mode: self._choose_profile(mode)
+            )
+            self._profile_choices[mode] = item
+            # keyed by mode: titles may collide, modes cannot
+            self._profile_item[mode] = item
+        self._update_profile_menu()
+
+    def _update_profile_menu(self):
+        self._profile_item.title = f"Profile: {self.mappings.active_profile}"
+        for mode, item in self._profile_choices.items():
+            item.state = 1 if mode == self.mappings.profile_mode else 0
+
+    def _choose_profile(self, mode):
+        self.mappings.set_profile_mode(mode)
+        self._sync_profile()
+        self._update_profile_menu()
+
+    def _sync_profile(self):
+        """Follow the frontmost app (or the profile picked by hand)."""
+        try:
+            app_ids = frontmost_app_ids()
+        except Exception:
+            log.exception("could not read the frontmost app")
+            return
+        if self.mappings.select_profile(app_ids):
+            # Nothing pressed with the old layout may stay down in the new game
+            self.bridge.release_all_keys()
+            log.info("profile: %s (frontmost: %s)",
+                     self.mappings.active_profile, " / ".join(app_ids))
+            self._update_profile_menu()
+
     # --- actions ---
 
     def _on_action(self, _):
@@ -1402,6 +1562,10 @@ class Switch2BridgeApp(rumps.App):
         self._tick(None)
 
     def _show_mapping(self, _):
+        try:
+            app_ids = frontmost_app_ids()  # before the alert takes the focus
+        except Exception:
+            app_ids = []
         b = self.mappings.buttons
         ls = self.mappings.left_stick
         rs = self.mappings.right_stick
@@ -1414,7 +1578,7 @@ class Switch2BridgeApp(rumps.App):
             return f"<{value.name}>"  # Key enum
 
         lines = [
-            "Current mapping",
+            f"Current mapping — profile: {self.mappings.active_profile}",
             "",
             f"  A→{fmt(b.get('A'))}  B→{fmt(b.get('B'))}  X→{fmt(b.get('X'))}  Y→{fmt(b.get('Y'))}",
             f"  L→{fmt(b.get('L'))}  R→{fmt(b.get('R'))}  ZL→{fmt(b.get('ZL'))}  ZR→{fmt(b.get('ZR'))}",
@@ -1427,6 +1591,7 @@ class Switch2BridgeApp(rumps.App):
             f"  D-Pad: {fmt(b.get('DUP'))}/{fmt(b.get('DLEFT'))}/{fmt(b.get('DDOWN'))}/{fmt(b.get('DRIGHT'))} (U/L/D/R)",
             f"  Stick threshold: {self.mappings.stick_threshold}",
             "",
+            f"App in front: {' / '.join(app_ids) or '—'}",
             f"Edit: {MAPPINGS_FILE}",
         ]
         rumps.alert(title="Button Mapping", message="\n".join(lines), ok="OK")
@@ -1443,6 +1608,7 @@ class Switch2BridgeApp(rumps.App):
         # Release everything currently held to avoid stuck keys with the new map
         self.bridge.release_all_keys()
         ok = self.mappings.load()
+        self._build_profile_menu()
         self._sync_dsu()
         self._surface_mappings_messages()
         if ok:
