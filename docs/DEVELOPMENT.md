@@ -18,7 +18,7 @@ For another language, add a folder like it, list the language in `CFBundleLocali
 
 ```bash
 ./scripts/create_signing_identity.sh    # once
-./scripts/make_release.sh 1.1.0         # writes dist/release, publishes nothing
+./scripts/make_release.sh 1.1.0         # tests, then writes dist/release; publishes nothing
 ```
 
 Releases are tagged `mac-v1.1.0`. Plain `v1.x` tags belong to the Python app.
@@ -40,7 +40,7 @@ certificate; without the key, installed copies cannot be updated.
 | `design/icons` | The first icon and the other drafts |
 
 `Switch2Bridge.py`, `dsu_server.py` and their tests are the original Python app, kept as the reference
-for the rewrite. The Release workflow still builds that app.
+for the rewrite. They are not tested or released from here.
 
 ## Protocol
 

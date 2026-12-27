@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the files of a GitHub release into dist/release: the zipped app and the
-# appcast that installed copies check for updates. Publishes nothing.
+# appcast that installed copies check for updates. Stops if a test fails or a
+# translation is missing. Publishes nothing.
 #   scripts/make_release.sh 1.1.0
 #   ED_KEY_FILE=path  Sparkle's private key (default: the one in the keychain)
 set -euo pipefail
@@ -10,6 +11,9 @@ FOLDER="${OUTPUT:-dist}/release"
 REPOSITORY="https://github.com/vizzerx/switch-2-mac"
 # The tags v1.0.0 to v1.5.0-beta.1 are the Python app's
 TAG="mac-v$VERSION"
+
+swift test
+./scripts/check_translations.sh
 
 VERSION="$VERSION" ARCHS="${ARCHS:-arm64 x86_64}" ./scripts/build_app.sh
 rm -rf "$FOLDER"
