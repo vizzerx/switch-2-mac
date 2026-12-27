@@ -22,6 +22,8 @@ turns its buttons and sticks into key presses for games, or into analog input fo
 
 ## Features
 
+- **Stays paired with your Switch 2.** Hold SYNC to play on the Mac, or press any other button to go back to
+  the console.
 - **A layout per game.** A profile takes over while its game is in front.
 - **Switch layouts from the controller** by holding a button, even in a full-screen game.
 - **Any keyboard layout.** Keys are sent by position, so Thai, French or any other layout can be active.
@@ -58,8 +60,9 @@ connected.
 
 <img src="docs/images/banner.png" width="215" alt="Banner: Controller connected, Layout: Platformer">
 
-This is needed each time. After any other button, the controller only answers the console it is paired
-with. It never appears in the Bluetooth settings of macOS.
+SYNC is how you choose the Mac, each time you connect. The app does not change the pairing stored in the
+controller, so any other button still calls your Switch 2, with no need to pair it again. The controller
+never appears in the Bluetooth settings of macOS.
 
 The app waits for the controller whenever it is open, so it also picks up one you are pairing with
 something else. Choose **Stop Waiting** in the menu first, or turn off **Connect automatically**.
