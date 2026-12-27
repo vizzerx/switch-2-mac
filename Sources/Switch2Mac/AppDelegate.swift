@@ -40,7 +40,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private func followLanguage() {
         withObservationTracking {
             NSApp.mainMenu = makeMainMenu()
-            settingsWindow?.title = tr("Settings")
             setupWindow?.title = tr("Set Up \(AppInfo.name)")
         } onChange: { [weak self] in
             Task { @MainActor in self?.followLanguage() }

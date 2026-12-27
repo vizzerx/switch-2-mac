@@ -1,68 +1,98 @@
+<div align="center">
+
+<img src="docs/images/icon.png" width="128" alt="">
+
 # Switch 2 Mac
 
-A native macOS menu bar app that connects a Nintendo Switch 2 Pro Controller over Bluetooth and turns
-it into key presses for games, or into analog input for emulators.
+Play Mac games with a Nintendo Switch 2 Pro Controller, over Bluetooth.
 
-It is a Swift rewrite of [Switch2 Bridge](https://github.com/mlstr0m/switch2bridge-macos) by Aurélien
-Desert. It installs beside the original and does not change its settings.
+[**Download**](https://github.com/vizzerx/switch-2-mac/releases/latest) · [Report a problem](https://github.com/vizzerx/switch-2-mac/issues)
+
+**English** · [ภาษาไทย](README.th.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/controller-dark.png">
+  <img src="docs/images/controller-light.png" width="760" alt="The settings window: a connected controller, with the pressed A and ZL buttons lit up on a drawing of it">
+</picture>
+
+</div>
+
+macOS does not support this controller by itself. Switch 2 Mac sits in the menu bar, connects to it and
+turns its buttons and sticks into key presses for games, or into analog input for emulators.
 
 ## Features
 
 - **A layout per game.** A profile takes over while its game is in front.
-- **Works with any keyboard layout.** Keys are sent by position, so Thai, French or any other layout
-  can be active.
-- **Analog sticks for emulators** through a DSU (cemuhook) server: Dolphin, Cemu, Ryujinx.
-- **Motion for emulators**, experimental and off by default.
-- **Switch layouts from the controller** by holding a button.
+- **Switch layouts from the controller** by holding a button, even in a full-screen game.
+- **Any keyboard layout.** Keys are sent by position, so Thai, French or any other layout can be active.
+- **Analog sticks for emulators** such as Dolphin, Cemu and Ryujinx, through a DSU (cemuhook) server.
+- **Motion for emulators.** Experimental, off by default.
 - **Battery level** in the menu, with a warning when it runs low.
+- **Input test** that lights up each button you press.
 - **Profiles as files**, to share the keys of a game.
-- **Factory stick calibration** read from the controller.
-- **An input test** that lights up each button on a drawing of the controller.
-- **English and Thai**, switched under Settings › General.
-- **Automatic updates** through Sparkle.
+- **English and Thai**, with automatic updates.
 
-## Requirements
-
-macOS 14 or later. The window takes the Liquid Glass look on macOS 26 and later. Building needs
-Xcode 26 or later.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/profile-dark.png">
+  <img src="docs/images/profile-light.png" width="620" alt="The page of a profile, with its apps and the key of each button">
+</picture>
 
 ## Install
 
-```bash
-./scripts/build_app.sh
-cp -R "dist/Switch 2 Mac.app" /Applications/
-```
+Needs macOS 14 or later, on Apple silicon or Intel.
 
-The setup assistant opens on first launch and asks for Accessibility, which sends the key presses, and
-Bluetooth. It opens again whenever Accessibility is missing.
+1. Download the zip from the [latest release](https://github.com/vizzerx/switch-2-mac/releases/latest),
+   open it, and move **Switch 2 Mac** to the Applications folder.
+2. Open the app. macOS blocks it the first time, because it is not notarized by Apple. Go to
+   **System Settings › Privacy & Security**, scroll down and choose **Open Anyway**.
+3. Follow the setup assistant. It asks for two permissions:
+   - **Accessibility**, to press keys in your games
+   - **Bluetooth**, to connect to the controller
 
-If System Settings shows the app as allowed but no keys arrive, the permission belongs to a build with
-another signature. Choose **Allow…** in the setup assistant: it removes the old entry and asks again.
+To build it yourself instead, see [Development](docs/DEVELOPMENT.md).
 
-## Use
+## Connect the controller
 
-1. Quit Switch2 Bridge if it is running. Both apps want the controller and the same DSU port.
-2. Hold the small SYNC button on the controller until its lights sweep.
-   This is needed every time: after any other button the controller only answers the console it is paired with.
+Hold the small **SYNC** button on the controller until its lights sweep. A green banner says when it is
+connected.
 
-The app waits for the controller whenever it is open. To connect only on request, turn off **Connect
-automatically** in the settings and use **Connect Controller** in the menu. While the app waits, it also
-picks up a controller you are pairing with something else; choose **Stop Waiting** first.
+<img src="docs/images/banner.png" width="215" alt="Banner: Controller connected, Layout: Platformer">
 
-The controller never appears in the Bluetooth settings of macOS. The icon in the menu bar fills in when
-it is connected.
+This is needed each time. After any other button, the controller only answers the console it is paired
+with. It never appears in the Bluetooth settings of macOS.
 
-**Settings…** has the layouts. Click a key to change it, or add a profile and pick its app. Inputs a
-profile does not set come from the Default layout.
+The app waits for the controller whenever it is open, so it also picks up one you are pairing with
+something else. Choose **Stop Waiting** in the menu first, or turn off **Connect automatically**.
 
-Hold **C** for half a second to go to the next layout: Default, each profile, then back to Automatic. The
-button can be changed or turned off under Settings › General. A key set for that button is sent as a
-short tap when the button is let go, so choose one that no game needs to hold.
+## Set up your games
 
-**Export…** on a profile's page saves it as a file, and **Add Profile › Import…** reads one. The file has
-every key, including those from the Default layout, so it plays the same on another Mac.
+<img src="docs/images/menu.png" width="260" align="right" alt="The menu: battery, disconnect, profile, settings">
 
-For motion in an emulator, turn on **Send motion** under Settings › Analog Output.
+Choose **Settings…** in the menu.
+
+- **Change a key:** pick a layout, click a key and press the new one.
+- **Add a game:** choose **Add Profile** and pick its app. Buttons you leave alone use the Default layout.
+- **Switch by hand:** hold **C** for half a second for the next layout. The button can be changed or turned
+  off under **General**. A key set for that button is sent as a short tap when you let go, so choose one
+  that no game needs to hold.
+- **Share a profile:** use **Export…** on its page, and **Add Profile › Import…** to read one.
+
+For an emulator, add a DSU client with the address `127.0.0.1` and port `26760`. Motion is turned on under
+**Analog Output**.
+
+<br clear="right">
+
+## Troubleshooting
+
+**The controller does not connect.** Hold SYNC until the lights sweep; a short press or another button is
+not enough. Quit Switch2 Bridge if it is running, since both apps want the controller.
+
+**It is connected, but no keys arrive.** Bring the game to the front: keys are not sent while the settings
+are. If System Settings already shows the app as allowed under Accessibility, that entry may belong to an
+older build. Choose **Allow…** in the setup assistant to replace it.
+
+**Something else.** [Open an issue](https://github.com/vizzerx/switch-2-mac/issues) and attach the log from
+`~/Library/Logs/Switch 2 Mac/`. It names the apps you had in front, so look through it first.
 
 ## Settings file
 
@@ -74,72 +104,14 @@ Bridge if that has one. The format is the same, plus `profile_order`,
   `null` for none.
 - A profile's `match` lists bundle IDs, app names or executable names.
 
-After editing it by hand, choose Reload under Settings › General. Logs are in
-`~/Library/Logs/Switch 2 Mac/`.
-
-## Development
-
-```bash
-swift test                                      # no controller or permissions needed
-./scripts/check_translations.sh                 # every text has a Thai translation
-ARCHS="arm64 x86_64" ./scripts/build_app.sh     # universal build
-```
-
-### Translations
-
-Texts are written in English inside `tr("…")`, and `App/th.lproj/Localizable.strings` has the Thai ones.
-For another language, add a folder like it, list the language in `CFBundleLocalizations` in
-`App/Info.plist`, and add it to `Localization.Choice`.
-
-### Releases
-
-```bash
-./scripts/create_signing_identity.sh    # once
-./scripts/make_release.sh 1.1.0         # writes dist/release, publishes nothing
-```
-
-Releases are tagged `mac-v1.1.0`. Plain `v1.x` tags belong to the Python app.
-
-macOS ties the Accessibility permission to the app's signature. Sign every release with the same
-certificate, or users have to allow the app again after each update.
-
-Installed copies read `appcast.xml` from the latest GitHub release and only accept updates signed with
-the Sparkle key in the maintainer's keychain. Back up both the key (`generate_keys -x file`) and the
-certificate; without the key, installed copies cannot be updated.
-
-| Path | Contents |
-|---|---|
-| `Sources/Switch2Core` | Report decoding, calibration, layouts, key output, DSU server |
-| `Sources/Switch2Mac` | Bluetooth, menu bar item, settings window |
-| `tests/Switch2CoreTests` | Tests of the core |
-| `App` | Info.plist, translations and the Icon Composer icon |
-| `design/icons` | The first icon and the other drafts |
-
-`Switch2Bridge.py`, `dsu_server.py` and their tests are the original Python app, kept as the reference
-for the rewrite. The Release workflow still builds that app.
-
-### Protocol
-
-Reports arrive as notifications on characteristic `7492866c-ec3e-4619-8258-32755ffcc0f9`. Controllers
-without it are probed for the characteristic that streams input, and the result is remembered.
-
-| Byte | Bits from 0x01 to 0x80 |
-|---|---|
-| 1 | Plugged in, charging, then four bits of battery level (0–9) |
-| 2 | B, A, Y, X, R, ZR, +, right stick press |
-| 3 | Down, Right, Left, Up, L, ZL, −, left stick press |
-| 4 | Home, Capture, GR, GL, C |
-| 5–7, 8–10 | Left and right stick, two packed 12-bit values each |
-
-The motion data in these reports is packed in a format nobody has documented for Bluetooth. With motion
-on, the app switches to input report 0x05 on `ab7de9be-89fe-49ad-828f-118f09df7fd2`, which has the raw
-accelerometer and gyroscope values at 0x30 and the buttons in another order. The controller streams one
-input report at a time. What the gyroscope reads while the controller lies still for two
-seconds is taken off as drift.
+After editing it by hand, choose **Reload** under Settings › General.
 
 ## Credits
 
-- [Switch2 Bridge](https://github.com/mlstr0m/switch2bridge-macos) by Aurélien Desert (MIT)
+Switch 2 Mac is a Swift rewrite of [Switch2 Bridge](https://github.com/mlstr0m/switch2bridge-macos) by
+Aurélien Desert, whose work on the protocol made it possible. It installs beside the original and does not
+change its settings.
+
 - [switch2_controller_research](https://github.com/ndeadly/switch2_controller_research) by ndeadly
 - [kennethreitz/switch2bridge-macos](https://github.com/kennethreitz/switch2bridge-macos) (MIT) and
   [BlueRetro](https://github.com/darthcloud/BlueRetro) for the command protocol
@@ -149,4 +121,4 @@ seconds is taken off as drift.
 - [Sparkle](https://sparkle-project.org) (MIT)
 - [SettingsKit](https://github.com/Aeastr/SettingsKit) by Aeastr (MIT)
 
-MIT License, see [LICENSE](LICENSE). Not affiliated with Nintendo.
+MIT License, see [LICENSE](LICENSE). Not affiliated with or endorsed by Nintendo.
