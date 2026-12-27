@@ -66,7 +66,29 @@ public final class InputEngine: Sendable {
     /// Handles one report. Anything too short to be one is ignored.
     public func process(_ bytes: UnsafeRawBufferPointer) {
         guard let report = InputReport(bytes) else { return }
+        handle(report) { _ in }
+    }
+
+    /// Handles one report of the motion characteristic, which has the buttons
+    /// and sticks too. Returns whether it had motion data.
+    @discardableResult
+    public func processMotion(_ bytes: UnsafeRawBufferPointer) -> Bool {
+        guard let report = InputReport(motionReport: bytes) else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        var hasMotion = false
+        handle(report) { state in
+            guard let motion = Motion(bytes, bias: state.gyroBias) else { return }
+            state.motion = motion
+            state.motionTime = now
+            state.snapshot.motionCount += 1
+            hasMotion = true
+        }
+        return hasMotion
+    }
+
+    private func handle(_ report: InputReport, update: (inout State) -> Void) {
         let (axes, motion, motionTime) = state.withLockUnchecked { state in
+            update(&state)
             let axes = state.calibration.axes(report)
             let active = Self.activeInputs(
                 report.buttons, axes, previous: state.snapshot.active, threshold: state.layout.threshold
@@ -79,23 +101,6 @@ public final class InputEngine: Sendable {
             return (axes, state.motion, state.motionTime)
         }
         dsu?.push(report.buttons, axes, motion: motion, motionTime: motion == nil ? nil : motionTime)
-    }
-
-    /// Handles one report of the motion characteristic. Returns whether it had motion data.
-    @discardableResult
-    public func processMotion(_ bytes: UnsafeRawBufferPointer) -> Bool {
-        let now = ProcessInfo.processInfo.systemUptime
-        let pushed: (InputMask, StickAxes, Motion)? = state.withLockUnchecked { state in
-            guard let motion = Motion(bytes, bias: state.gyroBias) else { return nil }
-            state.motion = motion
-            state.motionTime = now
-            state.snapshot.motionCount += 1
-            let buttons = InputMask(bits: state.snapshot.active.bits & InputMask.buttonBits)
-            return (buttons, state.snapshot.axes, motion)
-        }
-        guard let (buttons, axes, motion) = pushed else { return false }
-        dsu?.push(buttons, axes, motion: motion, motionTime: now)
-        return true
     }
 
     public func setGyroBias(_ bias: GyroBias) {

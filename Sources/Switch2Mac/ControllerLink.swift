@@ -38,6 +38,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         static let discovery: TimeInterval = 10
         static let probe: TimeInterval = 3
         static let motionCheck: TimeInterval = 3
+        static let powerPoll: TimeInterval = 60
         static let commandReply: TimeInterval = 0.8
         static let pauseBetweenAttempts: TimeInterval = 1
         static let longestPause: TimeInterval = 30
@@ -76,8 +77,10 @@ final class ControllerLink: NSObject, @unchecked Sendable {
     private var calibration = StickCalibration()
     private var power: PowerInfo?
     private var wantsMotion = false
-    /// Set while subscribed to the motion reports.
+    /// Set while the motion reports stand in for `input`.
     private var motion: CBCharacteristic?
+    private var motionReports = 0
+    private var hasPolledPower = false
     private var motionTimer: DispatchWorkItem?
 
     /// The current step's timeout. Starting a new step replaces it.
@@ -404,33 +407,45 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         }
     }
 
-    /// The motion reports come on a second characteristic next to the input. If
-    /// a controller stops the input for it, buttons matter more than motion.
+    /// The controller streams one input report at a time, and only report 0x05
+    /// has readable motion data. It has the buttons and sticks as well, so it
+    /// takes the place of the usual input. If it does not work out, the usual
+    /// input comes back, because buttons matter more than motion.
     private func startMotion() {
         guard wantsMotion else { return stopMotion(.off) }
-        guard let characteristic = characteristic(ControllerIdentity.motionCharacteristic), characteristic !== input
+        guard let input, let characteristic = characteristic(ControllerIdentity.motionCharacteristic),
+              characteristic !== input
         else { return stopMotion(.failed("This controller does not offer motion data.")) }
         motion = characteristic
-        let before = engine.snapshot
+        motionReports = 0
+        let before = engine.snapshot.motionCount
+        peripheral?.setNotifyValue(false, for: input)
         peripheral?.setNotifyValue(true, for: characteristic)
         motionTimer?.cancel()
         motionTimer = schedule(Timing.motionCheck) { link in
-            let after = link.engine.snapshot
-            let inputs = after.reportCount - before.reportCount, motions = after.motionCount - before.motionCount
-            Log.info("Motion check: \(inputs) input and \(motions) motion reports in \(Int(Timing.motionCheck)) s")
-            if motions == 0 {
-                link.stopMotion(.failed("The controller sent no motion data."))
-            } else if inputs == 0 {
-                link.stopMotion(.failed("The controller stopped sending buttons, so motion was turned off."))
-            } else {
-                link.onEvent(.motion(.streaming))
+            let samples = link.engine.snapshot.motionCount - before
+            Log.info("Motion check: \(link.motionReports) reports, \(samples) with motion, in \(Int(Timing.motionCheck)) s")
+            guard samples > 0 else {
+                return link.stopMotion(.failed("The controller sent no motion data."))
             }
+            link.onEvent(.motion(.streaming))
+            link.pollPower()
         }
+    }
+
+    /// Report 0x05 lacks the battery level, so the usual input is read now and then.
+    private func pollPower() {
+        guard motion != nil, let input, input.properties.contains(.read) else { return }
+        peripheral?.readValue(for: input)
+        motionTimer = schedule(Timing.powerPoll) { $0.pollPower() }
     }
 
     private func stopMotion(_ state: MotionState) {
         motionTimer?.cancel()
-        if let motion { peripheral?.setNotifyValue(false, for: motion) }
+        if let motion {
+            peripheral?.setNotifyValue(false, for: motion)
+            if let input { peripheral?.setNotifyValue(true, for: input) }
+        }
         motion = nil
         write(ControllerCommand.features(.disable, ControllerCommand.motionFeature))
         engine.clearMotion()
@@ -592,11 +607,15 @@ extension ControllerLink: CBPeripheralDelegate {
                 guard data.count >= InputReport.minimumLength else { return }
                 beginStreaming()
             }
-            data.withUnsafeBytes { engine.process($0) }
+            // With motion on, this is the answer to `pollPower`
+            if motion == nil { data.withUnsafeBytes { engine.process($0) } }
             followPower(data)
         } else if characteristic === motion {
-            let isFirst = data.withUnsafeBytes { engine.processMotion($0) } && engine.snapshot.motionCount == 1
-            if isFirst { Log.info("First motion report: \(data.map { String(format: "%02x", $0) }.joined())") }
+            motionReports += 1
+            if motionReports == 1 {
+                Log.info("First motion report: \(data.map { String(format: "%02x", $0) }.joined())")
+            }
+            data.withUnsafeBytes { _ = engine.processMotion($0) }
         } else if setup != .none, characteristic.fullUUID == ControllerIdentity.responseCharacteristic {
             handleReply(data)
         }
@@ -606,8 +625,14 @@ extension ControllerLink: CBPeripheralDelegate {
 private extension ControllerLink {
     func followPower(_ report: Data) {
         guard report.count >= InputReport.minimumLength, let input, ControllerIdentity.reportsPower(input.fullUUID),
-              let new = PowerInfo(reportByte: report[report.startIndex + 1]), new != power
+              report.contains(where: { $0 != 0 }),  // a read can come back blank
+              let new = PowerInfo(reportByte: report[report.startIndex + 1])
         else { return }
+        if motion != nil, !hasPolledPower {
+            hasPolledPower = true
+            Log.info("Battery read with motion on: level \(new.level)")
+        }
+        guard new != power else { return }
         if power == nil { Log.info("Battery: level \(new.level) of \(PowerInfo.maximumLevel), plugged in \(new.isPluggedIn), charging \(new.isCharging)") }
         power = new
         onEvent(.power(new))

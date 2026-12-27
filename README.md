@@ -120,8 +120,9 @@ without it are probed for the characteristic that streams input, and the result 
 | 5–7, 8–10 | Left and right stick, two packed 12-bit values each |
 
 The motion data in these reports is packed in a format nobody has documented for Bluetooth. With motion
-on, the app also subscribes to input report 0x05 on `ab7de9be-89fe-49ad-828f-118f09df7fd2`, which has the
-raw accelerometer and gyroscope values at 0x30.
+on, the app switches to input report 0x05 on `ab7de9be-89fe-49ad-828f-118f09df7fd2`, which has the raw
+accelerometer and gyroscope values at 0x30 and the buttons in another order. The controller streams one
+input report at a time.
 
 ## Credits
 

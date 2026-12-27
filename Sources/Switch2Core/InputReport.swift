@@ -15,6 +15,28 @@ public struct InputReport: Equatable, Sendable {
         (rightX, rightY) = unpack12BitPair(bytes[8], bytes[9], bytes[10])
     }
 
+    /// Decodes input report 0x05, which has the buttons in another order.
+    init?(motionReport bytes: UnsafeRawBufferPointer) {
+        guard bytes.count >= 0x10 else { return nil }
+        buttons = InputMask()
+        for (offset, names) in Self.motionReportButtons.enumerated() {
+            for (bit, button) in names.enumerated() where bytes[4 + offset] & 1 << UInt8(bit) != 0 {
+                if let button { buttons.bits |= 1 << UInt32(PadInput.button(button).index) }
+            }
+        }
+        (leftX, leftY) = unpack12BitPair(bytes[10], bytes[11], bytes[12])
+        (rightX, rightY) = unpack12BitPair(bytes[13], bytes[14], bytes[15])
+    }
+
+    /// Bytes 4 to 7 of input report 0x05, from bit 0x01 up. Nil is a Joy-Con
+    /// button or the headset. Source: the same hid_reports.md as `PadButton`.
+    private static let motionReportButtons: [[PadButton?]] = [
+        [.y, .x, .b, .a, nil, nil, .r, .zr],
+        [.minus, .plus, .rightStick, .leftStick, .home, .capture, .c],
+        [.down, .up, .right, .left, nil, nil, .l, .zl],
+        [.gr, .gl],
+    ]
+
     public init?(_ bytes: [UInt8]) {
         guard let report = bytes.withUnsafeBytes({ InputReport($0) }) else { return nil }
         self = report

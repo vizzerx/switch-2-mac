@@ -76,6 +76,8 @@ public enum ControllerIdentity {
     /// Probed rather than trusted.
     static let alternateInputCharacteristic = "7492866c-ec3e-4619-8258-32755ffcc0f8"
     /// Input report 0x05, the only one with motion data in a documented format.
+    /// The controller streams one input report at a time, so this replaces the
+    /// characteristic above while motion is on.
     public static let motionCharacteristic = "ab7de9be-89fe-49ad-828f-118f09df7fd2"
     public static let commandCharacteristic = "649d4ac9-8eb7-4e6c-af44-1ea54fe5f005"
     public static let responseCharacteristic = "c765a961-d9d8-4d36-a20a-5315b111836a"

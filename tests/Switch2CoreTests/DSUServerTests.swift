@@ -151,6 +151,33 @@ private func hasValidHeader(_ packet: [UInt8], type: UInt32) -> Bool {
         #expect(try #require(client.receive())[76...].allSatisfy { $0 == 0 })
     }
 
+    @Test func motionReportsHaveTheInputToo() {
+        let output = RecordingOutput()
+        let engine = InputEngine(layout: Configuration.standard.defaultLayout.resolved(), output: output)
+        // Every button by its place in report 0x05
+        let places: [(PadButton, Int, UInt8)] = [
+            (.y, 4, 0x01), (.x, 4, 0x02), (.b, 4, 0x04), (.a, 4, 0x08), (.r, 4, 0x40), (.zr, 4, 0x80),
+            (.minus, 5, 0x01), (.plus, 5, 0x02), (.rightStick, 5, 0x04), (.leftStick, 5, 0x08),
+            (.home, 5, 0x10), (.capture, 5, 0x20), (.c, 5, 0x40),
+            (.down, 6, 0x01), (.up, 6, 0x02), (.right, 6, 0x04), (.left, 6, 0x08), (.l, 6, 0x40), (.zl, 6, 0x80),
+            (.gr, 7, 0x01), (.gl, 7, 0x02),
+        ]
+        #expect(Set(places.map(\.0)) == Set(PadButton.allCases))
+        for (button, byte, bit) in places {
+            var bytes = motionReport(acceleration: (0, 0, 4096), rotation: (0, 0, 0))
+            bytes[byte] = bit
+            engine.processMotion(bytes)
+            #expect(engine.snapshot.active == InputMask(.button(button)))
+        }
+        engine.processMotion(motionReport(acceleration: (0, 0, 4096), rotation: (0, 0, 0)))
+        #expect(engine.snapshot.active == InputMask() && !output.take().isEmpty)
+
+        var tilted = motionReport(acceleration: (0, 0, 4096), rotation: (0, 0, 0))
+        (tilted[10], tilted[11]) = (0xFF, 0x0F)
+        engine.processMotion(tilted)
+        #expect(engine.snapshot.axes.leftX > 0.9 && engine.snapshot.axes.rightX == 0)
+    }
+
     @Test func reportsWithoutMotionAreIgnored() {
         let engine = InputEngine(layout: Configuration.standard.defaultLayout.resolved(), output: RecordingOutput())
         #expect(!engine.processMotion([UInt8](repeating: 0, count: 63)))
