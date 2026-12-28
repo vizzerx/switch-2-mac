@@ -1,16 +1,7 @@
-# Build output (py2app / build_dmg.sh)
-build/
+# Build output
 dist/
-*.spec
-build_py2app.log
-
-# Python
-__pycache__/
-*.py[cod]
-venv/
-.venv/
-env/
-.ruff_cache/
+.build/
+.swiftpm/
 
 # macOS
 .DS_Store
@@ -20,7 +11,3 @@ env/
 # Editors
 .vscode/
 .idea/
-
-# Swift Package Manager
-.build/
-.swiftpm/

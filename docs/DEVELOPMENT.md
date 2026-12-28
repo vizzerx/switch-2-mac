@@ -61,8 +61,7 @@ certificate; without the key, installed copies cannot be updated.
 | `docs` | This page and the images of the README |
 | `design/icons` | The first icon and the other drafts |
 
-`Switch2Bridge.py`, `dsu_server.py` and their tests are the original Python app, kept as the reference
-for the rewrite. They are not tested or released from here.
+The original Python app, the reference for the rewrite, is in the history up to commit `0162589`.
 
 ## Protocol
 
