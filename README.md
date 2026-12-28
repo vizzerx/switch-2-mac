@@ -76,12 +76,11 @@ something else. Choose **Stop Waiting** in the menu first, or turn off **Connect
 
 ### As a game controller over Bluetooth
 
-Over Bluetooth the controller presses keys at first. To let games see a gamepad with fully analog sticks,
-choose **Games See › Game Controller** in the menu. The choice belongs to the active profile. Do this before
-you open the game.
+Games see a gamepad with fully analog sticks as soon as the controller is connected. Connect it before you
+open the game. OpenJoystickDriver, which comes with the app, creates the gamepad in the background.
 
-There is nothing more to allow. OpenJoystickDriver, which comes with the app, creates the gamepad in the
-background.
+If the controller presses keys instead, choose **Games See › Game Controller** in the menu. This can happen
+with settings from version 1.2.0 or older. The choice belongs to the active profile.
 
 Games see an Xbox controller, so their button names follow that one; the **Controller** page has DualSense
 too. The page of each profile, and the **Games See** menu, choose whether A, B, X and Y match by position or by

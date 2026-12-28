@@ -270,7 +270,7 @@ private struct ProfileOutputRow: View {
 }
 
 /// What games see without a profile. One choice for both connections, which
-/// start out differently.
+/// started out differently before version 1.2.1.
 private struct DefaultOutput: Hashable {
     var bluetooth, cable: OutputMode
 

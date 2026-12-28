@@ -194,6 +194,27 @@ private func key(_ configuration: Configuration, _ profile: Profile?, _ input: P
         #expect(store.load().configuration == .standard)
     }
 
+    /// Files from before version 1.2 have no "ble.mode".
+    @Test func bluetoothIsAGamepadUnlessKeysWereSetUp() throws {
+        #expect(Configuration.standard.bluetoothMode == .controller)
+        var store = ConfigurationStore(file: file)
+        func mode(_ change: (inout [String: Any]) -> Void) throws -> OutputMode {
+            try? FileManager.default.removeItem(at: file)
+            try store.save(.standard)
+            var json = try object(file)
+            var ble = try #require(json["ble"] as? [String: Any])
+            ble["mode"] = nil
+            json["ble"] = ble
+            change(&json)
+            try JSONSerialization.data(withJSONObject: json).write(to: file)
+            return store.load().configuration.bluetoothMode
+        }
+        #expect(try mode { _ in } == .controller)
+        #expect(try mode { $0["buttons"] = ["A": "j"] } == .keys)
+        #expect(try mode { $0["profiles"] = ["G": ["match": ["g"]]] } == .keys)
+        #expect(try mode { $0["ble"] = ["mode": "keys"] } == .keys)
+    }
+
     @Test func importLeavesTheOldFileAlone() throws {
         let old = Data(#"{"buttons": {"A": "j"}, "profiles": {"G": {"match": ["g"]}}}"#.utf8)
         try old.write(to: legacy)
@@ -218,6 +239,7 @@ private func key(_ configuration: Configuration, _ profile: Profile?, _ input: P
         configuration.connectsAutomatically = false
         configuration.sendsMotion = true
         configuration.cableMode = .keys
+        configuration.bluetoothMode = .keys
         configuration.gamepad.kind = .dualSense
         configuration.gamepad.followsLetters = true
         configuration.profiles[0].outputMode = .controller

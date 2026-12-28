@@ -83,8 +83,8 @@ public struct Configuration: Equatable, Sendable {
     public var sendsMotion = false
     /// For the default layout and every profile without a choice of its own.
     public var cableMode = OutputMode.controller
-    /// The same over Bluetooth, which pressed keys before there was a choice.
-    public var bluetoothMode = OutputMode.keys
+    /// The same over Bluetooth.
+    public var bluetoothMode = OutputMode.controller
     public var gamepad = Gamepad()
     public var rumble = RumbleStrength.normal
 
@@ -247,7 +247,10 @@ extension Configuration {
         }
 
         result.configuration.cableMode = try outputMode("usb", in: json, &warnings) ?? .controller
-        result.configuration.bluetoothMode = try outputMode("ble", in: json, &warnings) ?? .keys
+        // Files from before there was a choice pressed keys. Keep that for those who set some up.
+        let hasOwnKeys = result.configuration.defaultLayout != standard.defaultLayout
+            || (json["profiles"] as? Object)?.isEmpty == false
+        result.configuration.bluetoothMode = try outputMode("ble", in: json, &warnings) ?? (hasOwnKeys ? .keys : .controller)
         let gamepad = try object("gamepad", in: json)
         if let value = gamepad["type"] {
             if let kind = (value as? String).flatMap(Gamepad.Kind.init) {
