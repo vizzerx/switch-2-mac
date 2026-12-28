@@ -89,6 +89,8 @@ final class ControllerLink: NSObject, @unchecked Sendable {
     private var motionReports = 0
     private var hasPolledPower = false
     private var motionTimer: DispatchWorkItem?
+    /// The newest rumble report, while Bluetooth has no room for it.
+    private var waitingRumble: Data?
 
     /// The current step's timeout. Starting a new step replaces it.
     private var timer: DispatchWorkItem?
@@ -264,6 +266,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         input = nil
         characteristics = []
         probes = []
+        waitingRumble = nil
         isProbing = false
         setup = .none
         calibration = StickCalibration()
@@ -398,6 +401,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
                 Log.info("No usable stick calibration; using the nominal range")
             }
             write(ControllerCommand.playerLights(1))
+            write(ControllerCommand.rumbleSetup(byCable: false))
             guard wantsMotion, motion == nil else { return finishSetup() }
             onEvent(.motion(.starting))
             setup = .readingGyro
@@ -500,6 +504,24 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         default: return
         }
         advanceSetup()
+    }
+
+    /// A report from `RumbleSignal`.
+    func rumble(_ report: [UInt8]) {
+        queue.async { [self] in
+            waitingRumble = Data(report)
+            sendRumble()
+        }
+    }
+
+    /// The last report stops the rumble, so it waits for room instead of being dropped.
+    fileprivate func sendRumble() {
+        guard let peripheral, peripheral.canSendWriteWithoutResponse, let report = waitingRumble else { return }
+        waitingRumble = nil
+        guard let characteristic = characteristic(ControllerIdentity.rumbleCharacteristic) else {
+            return Log.info("Rumble: this controller has no characteristic for it")
+        }
+        peripheral.writeValue(report, for: characteristic, type: .withoutResponse)
     }
 
     private func write(_ command: [UInt8]) {
@@ -629,6 +651,10 @@ extension ControllerLink: CBPeripheralDelegate {
                 beginStreaming()
             }
         }
+    }
+
+    func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        if peripheral === self.peripheral { sendRumble() }
     }
 
     func peripheral(

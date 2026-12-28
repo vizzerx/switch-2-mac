@@ -10,18 +10,59 @@ struct LayoutContent: SettingsContent {
 
     @SettingsContentBuilder
     var body: some SettingsContent {
-        ForEach(InputGroup.all) { group in
-            SettingsSection(group.title) {
-                ForEach(group.inputs, id: \.self) { input in
-                    BindingRow(model: model, profileID: profileID, input: input)
-                        .indexed(input.title, tags: [group.title], id: "\(input.index)")
+        SettingsSection(footer: footer) {
+            Group {
+                if let profileID {
+                    ProfileOutputRow(model: model, profileID: profileID)
+                } else {
+                    DefaultOutputRow(model: model)
                 }
             }
+            .indexed(tr("Games See"), tags: ["usb", "cable", "bluetooth", "gamepad", "analog", "keys", "xbox", "keyboard"])
+            if showsLetters {
+                LettersRow(model: model, profileID: profileID)
+                    .indexed(tr("A, B, X and Y"), tags: ["letters", "position", "swap", "confirm"])
+                ForEach(Gamepad.backButtons, id: \.self) { button in
+                    BackButtonRow(model: model, profileID: profileID, button: button)
+                        .indexed(button.rawValue, tags: ["back button", "grip", "paddle", "L3", "R3", tr("Back Buttons")], id: "gamepad-\(button.rawValue)")
+                }
+            }
+            GamepadStatusRow(model: model)
         }
-        SettingsSection(tr("Sticks"), footer: tr("How far a stick has to move before it presses its key.")) {
-            ThresholdRow(model: model, profileID: profileID)
-                .indexed(tr("Stick Threshold"), tags: ["sensitivity", "deadzone"])
+        if showsKeys {
+            ForEach(InputGroup.all) { group in
+                SettingsSection(group.title) {
+                    ForEach(group.inputs, id: \.self) { input in
+                        BindingRow(model: model, profileID: profileID, input: input)
+                            .indexed(input.title, tags: [group.title], id: "\(input.index)")
+                    }
+                }
+            }
+            SettingsSection(tr("Sticks"), footer: tr("How far a stick has to move before it presses its key.")) {
+                ThresholdRow(model: model, profileID: profileID)
+                    .indexed(tr("Stick Threshold"), tags: ["sensitivity", "deadzone"])
+            }
         }
+    }
+
+    private var modes: Set<OutputMode> {
+        let configuration = model.configuration
+        let profile = configuration.profiles.first { $0.id == profileID }
+        return [configuration.outputMode(for: profile, byCable: true), configuration.outputMode(for: profile, byCable: false)]
+    }
+    private var showsLetters: Bool { modes.contains(.controller) }
+    /// Profiles take the keys they lack from the default layout, so its keys always show.
+    private var showsKeys: Bool { profileID == nil || modes.contains(.keys) }
+
+    private var footer: String {
+        let letters = tr("Match position: the lowest button is the lowest one on an Xbox controller, its A. Match letter: A is A, as printed.")
+        if !showsKeys {
+            return letters + "\n" + tr("This profile presses no keys. Its keys are kept and come back when you choose Keyboard.")
+        }
+        if !modes.contains(.keys) {
+            return letters + "\n" + tr("The keys below are for profiles that use the keyboard.")
+        }
+        return showsLetters ? letters : tr("As a game controller, the sticks are fully analog. Games that do not recognize it need the keyboard.")
     }
 }
 
@@ -115,7 +156,7 @@ private struct BindingRow: View {
                     Button(tr("No Key")) { set(KeyBinding.unmapped) }
                     if profileID != nil {
                         Divider()
-                        Button(tr("Use Default Layout")) { set(nil) }.disabled(isInherited)
+                        Button(tr("Use Default")) { set(nil) }.disabled(isInherited)
                     }
                 }
                 .menuStyle(.borderlessButton)
@@ -200,42 +241,162 @@ struct ProfileDetails: SettingsContent {
             ProfileAppsRows(model: model, profileID: profileID)
                 .indexed(tr("Apps"), tags: ["game", "match", "automatic"])
         }
-        SettingsSection(footer: tr("Choose keys for games that do not recognize the controller.")) {
-            ProfileCableRow(model: model, profileID: profileID)
-                .indexed(tr("USB Cable"), tags: ["usb", "cable", "wired", "gamepad", "analog"])
-        }
     }
 }
 
-private struct ProfileCableRow: View {
+private struct ProfileOutputRow: View {
     let model: AppModel
     let profileID: Profile.ID
 
     var body: some View {
-        Picker(tr("When connected by cable"), selection: mode) {
-            Text(tr("Default (\(model.configuration.cableMode.title))")).tag(CableMode?.none)
+        Picker(tr("Games see"), selection: mode) {
+            Text(tr("Default (\(DefaultOutput(model.configuration).title))")).tag(OutputMode?.none)
             Divider()
-            ForEach(CableMode.allCases, id: \.self) { Text($0.title).tag(CableMode?.some($0)) }
+            ForEach(OutputMode.allCases, id: \.self) { Text($0.title).tag(OutputMode?.some($0)) }
         }
     }
 
-    private var mode: Binding<CableMode?> {
+    private var mode: Binding<OutputMode?> {
         Binding {
-            model.configuration.profiles.first { $0.id == profileID }?.cableMode
+            model.configuration.profiles.first { $0.id == profileID }?.outputMode
         } set: { mode in
             model.update { configuration in
                 guard let index = configuration.profiles.firstIndex(where: { $0.id == profileID }) else { return }
-                configuration.profiles[index].cableMode = mode
+                configuration.profiles[index].outputMode = mode
+            }
+            if mode == .controller { model.checkGamepad() }
+        }
+    }
+}
+
+/// What games see without a profile. One choice for both connections, which
+/// start out differently.
+private struct DefaultOutput: Hashable {
+    var bluetooth, cable: OutputMode
+
+    static let choices = [
+        DefaultOutput(bluetooth: .controller, cable: .controller), DefaultOutput(bluetooth: .keys, cable: .keys),
+        DefaultOutput(bluetooth: .keys, cable: .controller),
+    ]
+
+    init(bluetooth: OutputMode, cable: OutputMode) {
+        self.bluetooth = bluetooth
+        self.cable = cable
+    }
+
+    init(_ configuration: Configuration) {
+        self.init(bluetooth: configuration.bluetoothMode, cable: configuration.cableMode)
+    }
+
+    var title: String {
+        if bluetooth == cable { return cable.title }
+        return cable == .controller ? tr("Game Controller by Cable Only") : tr("Game Controller over Bluetooth Only")
+    }
+}
+
+private struct DefaultOutputRow: View {
+    let model: AppModel
+
+    var body: some View {
+        let current = DefaultOutput(model.configuration)
+        Picker(tr("Games see"), selection: Binding { current } set: { new in
+            model.update {
+                $0.bluetoothMode = new.bluetooth
+                $0.cableMode = new.cable
+            }
+            if new.bluetooth == .controller { model.checkGamepad() }
+        }) {
+            ForEach(DefaultOutput.choices, id: \.self) { Text($0.title).tag($0) }
+            // The settings file accepts this one too
+            if !DefaultOutput.choices.contains(current) { Text(current.title).tag(current) }
+        }
+    }
+}
+
+enum LetterChoice {
+    static func title(_ followsLetters: Bool) -> String {
+        followsLetters ? tr("Match letter") : tr("Match position")
+    }
+}
+
+private struct LettersRow: View {
+    let model: AppModel
+    let profileID: Profile.ID?
+
+    var body: some View {
+        Picker(tr("A, B, X and Y"), selection: choice) {
+            if profileID != nil {
+                Text(tr("Default (\(LetterChoice.title(model.configuration.gamepad.followsLetters)))")).tag(Bool?.none)
+                Divider()
+            }
+            ForEach([false, true], id: \.self) { Text(LetterChoice.title($0)).tag(Bool?.some($0)) }
+        }
+    }
+
+    private var choice: Binding<Bool?> {
+        Binding {
+            guard let profileID else { return model.configuration.gamepad.followsLetters }
+            return model.configuration.profiles.first { $0.id == profileID }?.followsLetters
+        } set: { new in
+            model.update { configuration in
+                if let index = configuration.profiles.firstIndex(where: { $0.id == profileID }) {
+                    configuration.profiles[index].followsLetters = new
+                } else if profileID == nil, let new {
+                    configuration.gamepad.followsLetters = new
+                }
             }
         }
     }
 }
 
-extension CableMode {
+/// What GL or GR is on the game controller, which has no such button.
+private struct BackButtonRow: View {
+    let model: AppModel
+    let profileID: Profile.ID?
+    let button: PadButton
+
+    var body: some View {
+        Picker(tr("\(button.rawValue) acts as"), selection: choice) {
+            if profileID != nil {
+                Text(tr("Default (\(title(model.configuration.gamepad.backButtons[button])))")).tag(PadButton?.none)
+                Divider()
+            }
+            // Standing for itself means none
+            Text(title(button)).tag(PadButton?.some(button))
+            ForEach(Gamepad.backButtonChoices, id: \.self) { Text(title($0)).tag(PadButton?.some($0)) }
+        }
+    }
+
+    private func title(_ meaning: PadButton?) -> String {
+        switch meaning {
+        case nil, button: tr("None")
+        case .leftStick: PadInput.button(.leftStick).title + " (L3)"
+        case .rightStick: PadInput.button(.rightStick).title + " (R3)"
+        case let meaning?: PadInput.button(meaning).title
+        }
+    }
+
+    private var choice: Binding<PadButton?> {
+        Binding {
+            guard let profileID else { return model.configuration.gamepad.backButtons[button] ?? button }
+            return model.configuration.profiles.first { $0.id == profileID }?.backButtons[button]
+        } set: { new in
+            model.update { configuration in
+                if let index = configuration.profiles.firstIndex(where: { $0.id == profileID }) {
+                    configuration.profiles[index].backButtons[button] = new
+                } else if profileID == nil {
+                    configuration.gamepad.backButtons[button] = new == button ? nil : new
+                }
+            }
+        }
+    }
+}
+
+extension OutputMode {
     var title: String {
         switch self {
-        case .controller: tr("Act as a game controller")
-        case .keys: tr("Press keys")
+        case .controller: tr("Game Controller")
+        case .keys: tr("Keyboard")
         }
     }
 }

@@ -13,8 +13,12 @@ struct ControllerPage: SettingsContent {
                 .indexed(tr("Connect Automatically"), tags: ["reconnect", "startup", "launch"])
             PinRow(model: model).indexed(tr("Only Use This Controller"), tags: ["pin", "address"])
         }
-        SettingsSection(tr("USB Cable"), footer: tr("As a game controller, the sticks are fully analog. Not every game recognizes it; a profile can choose keys instead. Open the game after this app.")) {
-            CableRow(model: model).indexed(tr("USB Cable"), tags: ["usb", "cable", "wired", "gamepad", "analog"])
+        SettingsSection(tr("Game Controller"), footer: tr("For profiles in which games see a game controller. Games show the button names of this type. Xbox works with most games.")) {
+            KindRow(model: model)
+                .indexed(tr("Game Controller Type"), tags: ["xbox", "dualsense", "playstation", "gamepad"])
+            RumbleRow(model: model)
+                .indexed(tr("Rumble"), tags: ["vibration", "haptics", "motor", "force feedback"])
+            GamepadStatusRow(model: model)
         }
         SettingsSection(tr("Input Test"), footer: tr("Keys are not sent while this window is in front, so you can try the controller here.")) {
             InputTest().indexed(tr("Input Test"), tags: ["buttons", "sticks", "calibration"])
@@ -88,14 +92,73 @@ private struct AutomaticConnectionRow: View {
     }
 }
 
-private struct CableRow: View {
+/// Only there when something is to be done.
+struct GamepadStatusRow: View {
     let model: AppModel
 
     var body: some View {
-        Picker(tr("When connected by cable"), selection: Binding { model.configuration.cableMode } set: { mode in
-            model.update { $0.cableMode = mode }
+        switch model.gamepadState {
+        case .needsPermission:
+            LabeledContent {
+                Button(tr("Allow…")) { model.showSetup() }
+            } label: {
+                Text(tr("The game controller needs permission"))
+                Text(tr("Allow Accessibility in the setup assistant."))
+            }
+        case .failed(let reason):
+            LabeledContent {
+                Button(tr("Try Again")) { model.checkGamepad() }
+            } label: {
+                Text(tr("Pressing keys instead of a game controller"))
+                Text(reason)
+            }
+        case .off, .starting, .ready: EmptyView()
+        }
+    }
+}
+
+private struct KindRow: View {
+    let model: AppModel
+
+    var body: some View {
+        Picker(tr("Looks like"), selection: Binding { model.configuration.gamepad.kind } set: { new in
+            model.update { $0.gamepad.kind = new }
         }) {
-            ForEach(CableMode.allCases, id: \.self) { Text($0.title).tag($0) }
+            Text(verbatim: "Xbox").tag(Gamepad.Kind.xbox)
+            Text(verbatim: "DualSense").tag(Gamepad.Kind.dualSense)
+            // Only from the settings file: Xbox does the same for more games
+            if model.configuration.gamepad.kind == .xboxApple { Text(verbatim: "Xbox (Apple)").tag(Gamepad.Kind.xboxApple) }
+        }
+    }
+}
+
+private struct RumbleRow: View {
+    let model: AppModel
+
+    var body: some View {
+        LabeledContent(tr("Rumble")) {
+            HStack {
+                Button(tr("Test"), action: model.testRumble)
+                    .disabled(!model.canTestRumble)
+                    .accessibilityLabel(tr("Test the rumble"))
+                Picker(tr("Rumble"), selection: Binding { model.configuration.rumble } set: { new in
+                    model.update { $0.rumble = new }
+                }) {
+                    ForEach(RumbleStrength.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+        }
+    }
+}
+
+private extension RumbleStrength {
+    var title: String {
+        switch self {
+        case .off: tr("Off")
+        case .light: tr("Light")
+        case .normal: tr("Normal")
         }
     }
 }
@@ -218,10 +281,13 @@ struct GeneralPage: SettingsContent {
     @SettingsContentBuilder
     var body: some SettingsContent {
         SettingsSection(footer: tr("Automatic switches to a profile while one of its apps is in front.")) {
-            ProfileModeRow(model: model).indexed(tr("Layout in Use"), tags: ["profile", "automatic"])
+            ProfileModeRow(model: model).indexed(tr("Profile in Use"), tags: ["profile", "automatic"])
             ShortcutRow(model: model)
                 .indexed(tr("Hold to Switch Profile"), tags: ["shortcut", "button", "next", "cycle"])
+        }
+        SettingsSection {
             LoginRow(model: model).indexed(tr("Open at Login"), tags: ["startup", "launch"])
+            UpdateRow(updater: model.updater).indexed(tr("Check for Updates Automatically"), tags: ["sparkle", "version"])
             LanguageRow().indexed(tr("Language"), tags: ["language", "ภาษา", "thai", "english", "ไทย"])
         }
         SettingsSection(tr("Permissions")) {
@@ -233,13 +299,8 @@ struct GeneralPage: SettingsContent {
                 title: tr("Bluetooth"), purpose: tr("Connects to the controller."), access: model.bluetoothAccess
             ) { model.requestBluetooth() }
             .indexed(tr("Bluetooth Permission"), tags: ["privacy"])
-        }
-        SettingsSection {
             LabeledContent(tr("Setup assistant")) { Button(tr("Open…"), action: showSetup) }
                 .indexed(tr("Setup Assistant"), tags: ["wizard", "permissions"])
-        }
-        SettingsSection(tr("Updates")) {
-            UpdateRow(updater: model.updater).indexed(tr("Check for Updates Automatically"), tags: ["sparkle", "version"])
         }
         SettingsSection(tr("Files")) {
             FileRows(model: model).indexed(tr("Settings File"), tags: ["json", "mappings", "reload", "logs"])
@@ -251,7 +312,7 @@ private struct ProfileModeRow: View {
     let model: AppModel
 
     var body: some View {
-        Picker(tr("Layout in use"), selection: Binding {
+        Picker(tr("Profile in use"), selection: Binding {
             model.configuration.mode
         } set: { mode in
             model.update { $0.mode = mode }
@@ -277,7 +338,7 @@ private struct ShortcutRow: View {
             ForEach(choices, id: \.self) { Text(PadInput.button($0).title).tag(PadButton?.some($0)) }
         } label: {
             Text(tr("Hold to switch profile"))
-            Text(tr("Hold the button for half a second for the next layout. A key set for it is sent when you let go sooner."))
+            Text(tr("Hold the button for half a second for the next profile. A key set for it is sent when you let go sooner."))
         }
     }
 
@@ -382,7 +443,7 @@ struct AnalogOutputPage: SettingsContent {
 
     @SettingsContentBuilder
     var body: some SettingsContent {
-        SettingsSection(footer: tr("Emulators such as Dolphin, Cemu and Ryujinx can read the sticks as true analog input through a DSU (cemuhook) client.")) {
+        SettingsSection(footer: tr("Emulators such as Dolphin and Cemu can read the sticks as true analog input through a DSU (cemuhook) client.")) {
             DSURows(model: model).indexed(tr("DSU Server"), tags: ["cemuhook", "port", "address", "udp"])
         }
         SettingsSection(footer: tr("Experimental. Uses more of the controller's battery. Leave it off if no game needs it.")) {

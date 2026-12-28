@@ -51,6 +51,13 @@ SPARKLE="$CONTENTS/Frameworks/Sparkle.framework"
 # Only sandboxed apps use the XPC services
 rm -rf "$SPARKLE/XPCServices" "$SPARKLE/Versions/B/XPCServices"
 
+# Creates the game controller that games see. Only its own signature has Apple's
+# permission for that, so it goes in as it was released.
+DRIVER="$(./scripts/fetch_driver.sh)"
+mkdir -p "$CONTENTS/Helpers"
+ditto "$DRIVER" "$CONTENTS/Helpers/OpenJoystickDriver.app"
+cp App/OpenJoystickDriver-LICENSE "$CONTENTS/Resources/"
+
 # Absolute paths: actool works through a daemon that keeps another folder as its own.
 # Writes Assets.car for macOS 26 and later and AppIcon.icns for older versions
 xcrun actool "$PWD/App/AppIcon.icon" --compile "$RESOURCES" --app-icon AppIcon \

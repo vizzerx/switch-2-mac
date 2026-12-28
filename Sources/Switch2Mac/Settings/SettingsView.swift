@@ -32,13 +32,13 @@ struct SettingsView: SettingsContainer {
                 GeneralPage(model: model, showSetup: showSetup)
             }
             .settingsID("general")
-            SettingsPage(tr("Analog Output"), systemImage: "dot.radiowaves.left.and.right") {
+            SettingsPage(tr("Emulators"), systemImage: "dot.radiowaves.left.and.right") {
                 AnalogOutputPage(model: model)
             }
             .settingsID("analog")
-            .settingsTags(["dsu", "cemuhook", "emulator", "dolphin", "cemu", "ryujinx"])
+            .settingsTags(["dsu", "analog", "motion", "cemuhook", "emulator", "dolphin", "cemu", "ryujinx"])
         }
-        SettingsSection(tr("Layouts")) {
+        SettingsSection(tr("Profiles")) {
             SettingsPage(tr("Default"), systemImage: "keyboard.fill") {
                 LayoutContent(model: model, profileID: nil)
             }
@@ -225,7 +225,7 @@ private struct PageLabel: View {
                 Image(systemName: "checkmark")
                     .font(.caption.bold())
                     .foregroundStyle(.secondary)
-                    .help(tr("Layout in use"))
+                    .help(tr("Profile in use"))
                     .accessibilityLabel(tr("In use"))
             }
         }

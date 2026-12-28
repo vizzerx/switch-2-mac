@@ -16,6 +16,8 @@ import Testing
     @Test func startLeavesThePairingAlone() {
         #expect(USBController.start[0] == 0x03 && USBController.start[3] == 0x0D)
         #expect(USBController.start.count == 8 + Int(USBController.start[5]))
+        let select = USBController.selectReport
+        #expect(select[0] == 0x03 && select[3] == 0x0A && select[8] == 0x09 && select.count == 8 + Int(select[5]))
     }
 
     @Test func mappingUsesTheButtonOrderOfTheReport() {

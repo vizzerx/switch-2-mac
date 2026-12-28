@@ -3,7 +3,7 @@ import Foundation
 import os
 
 /// Cemuhook (DSU) server: exposes the controller over UDP so emulators such as
-/// Dolphin, Cemu and Ryujinx can read the sticks as analog input, and motion.
+/// Dolphin and Cemu can read the sticks as analog input, and motion.
 ///
 /// Protocol reference: https://github.com/v1993/cemuhook-protocol
 public final class DSUServer: Sendable {

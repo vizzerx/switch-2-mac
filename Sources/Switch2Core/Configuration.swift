@@ -8,18 +8,26 @@ public struct Profile: Identifiable, Equatable, Sendable {
     /// Bundle IDs, app names or executable names.
     public var match: [String]
     public var layout: KeyLayout
-    /// Nil follows the setting for every app.
-    public var cableMode: CableMode?
+    /// By cable and over Bluetooth. Nil follows the settings for every app.
+    public var outputMode: OutputMode?
+    /// How A, B, X and Y reach a game that sees a game controller. Nil follows the setting for every app.
+    public var followsLetters: Bool?
+    /// The button that GL or GR stands for in such a game, or itself for none.
+    /// One that is missing follows the setting for every app.
+    public var backButtons: [PadButton: PadButton]
 
     public init(
         id: UUID = UUID(), name: String, match: [String] = [], layout: KeyLayout = KeyLayout(),
-        cableMode: CableMode? = nil
+        outputMode: OutputMode? = nil, followsLetters: Bool? = nil,
+        backButtons: [PadButton: PadButton] = [:]
     ) {
         self.id = id
         self.name = name
         self.match = match
         self.layout = layout
-        self.cableMode = cableMode
+        self.outputMode = outputMode
+        self.followsLetters = followsLetters
+        self.backButtons = backButtons
     }
 
     /// Whole names only, ignoring case.
@@ -74,14 +82,29 @@ public struct Configuration: Equatable, Sendable {
     /// Whether DSU clients get the gyroscope and accelerometer.
     public var sendsMotion = false
     /// For the default layout and every profile without a choice of its own.
-    public var cableMode = CableMode.controller
+    public var cableMode = OutputMode.controller
+    /// The same over Bluetooth, which pressed keys before there was a choice.
+    public var bluetoothMode = OutputMode.keys
+    public var gamepad = Gamepad()
+    public var rumble = RumbleStrength.normal
 
-    public func cableMode(for profile: Profile?) -> CableMode { profile?.cableMode ?? cableMode }
+    public func outputMode(for profile: Profile?, byCable: Bool) -> OutputMode {
+        profile?.outputMode ?? (byCable ? cableMode : bluetoothMode)
+    }
+
+    /// The type is the same everywhere: another one means a new gamepad, and games may miss the change.
+    public func gamepad(for profile: Profile?) -> Gamepad {
+        var gamepad = gamepad
+        if let follows = profile?.followsLetters { gamepad.followsLetters = follows }
+        if let profile { gamepad.backButtons.merge(profile.backButtons) { $1 } }
+        return gamepad
+    }
 
     /// Whether the controller has this role in any app.
-    public func uses(_ mode: CableMode) -> Bool {
-        cableMode == mode || profiles.contains { $0.cableMode == mode }
+    public func uses(_ mode: OutputMode, byCable: Bool) -> Bool {
+        (byCable ? cableMode : bluetoothMode) == mode || profiles.contains { $0.outputMode == mode }
     }
+
     /// Held to switch to the next profile, or nil for no shortcut.
     public var nextProfileButton: PadButton? = .c
 
@@ -223,7 +246,25 @@ extension Configuration {
             }
         }
 
-        result.configuration.cableMode = try cableMode(in: json, &warnings) ?? .controller
+        result.configuration.cableMode = try outputMode("usb", in: json, &warnings) ?? .controller
+        result.configuration.bluetoothMode = try outputMode("ble", in: json, &warnings) ?? .keys
+        let gamepad = try object("gamepad", in: json)
+        if let value = gamepad["type"] {
+            if let kind = (value as? String).flatMap(Gamepad.Kind.init) {
+                result.configuration.gamepad.kind = kind
+            } else {
+                warnings.append(tr("“gamepad.type” must be “xbox”, “xbox-apple” or “dualsense”; using “xbox”."))
+            }
+        }
+        result.configuration.gamepad.followsLetters = try followsLetters(in: json, &warnings) ?? false
+        result.configuration.gamepad.backButtons = try backButtons(in: json, &warnings)
+        if let value = gamepad["rumble"] {
+            if let strength = (value as? String).flatMap(RumbleStrength.init) {
+                result.configuration.rumble = strength
+            } else {
+                warnings.append(tr("“gamepad.rumble” must be “off”, “light” or “normal”; using “normal”."))
+            }
+        }
 
         if let profiles = json["profiles"] {
             if let profiles = profiles as? Object {
@@ -266,9 +307,14 @@ extension Configuration {
                 }
                 var layoutWarnings: [String] = []
                 let layout = try layout(from: json, isBase: false, warnings: &layoutWarnings)
-                let cableMode = try cableMode(in: json, &layoutWarnings)
+                let outputMode = try outputMode("usb", in: json, &layoutWarnings)
+                let follows = try followsLetters(in: json, &layoutWarnings)
+                let backButtons = try backButtons(in: json, &layoutWarnings)
                 warnings += layoutWarnings.map { tr("Profile \(name): \($0)") }
-                result.configuration.profiles.append(Profile(name: name, match: match, layout: layout, cableMode: cableMode))
+                result.configuration.profiles.append(Profile(
+                    name: name, match: match, layout: layout, outputMode: outputMode, followsLetters: follows,
+                    backButtons: backButtons
+                ))
             } catch {
                 warnings.append(tr("Profile \(name) was ignored. \(error.localizedDescription)"))
                 result.skippedProfiles.insert(name)
@@ -276,11 +322,51 @@ extension Configuration {
         }
     }
 
-    private static func cableMode(in json: Object, _ warnings: inout [String]) throws -> CableMode? {
-        guard let value = try object("usb", in: json)["mode"] else { return nil }
-        let mode = (value as? String).flatMap(CableMode.init)
-        if mode == nil { warnings.append(tr("“usb.mode” must be “controller” or “keys”; ignoring it.")) }
+    /// Profiles have one mode for both connections, under "usb" since version 1.1.
+    private static func outputMode(
+        _ connection: String, in json: Object, _ warnings: inout [String]
+    ) throws -> OutputMode? {
+        guard let value = try object(connection, in: json)["mode"] else { return nil }
+        let mode = (value as? String).flatMap(OutputMode.init)
+        if mode == nil { warnings.append(tr("“\(connection).mode” must be “controller” or “keys”; ignoring it.")) }
         return mode
+    }
+
+    private static func followsLetters(in json: Object, _ warnings: inout [String]) throws -> Bool? {
+        guard let value = try object("gamepad", in: json)["follow_letters"] else { return nil }
+        let follows = boolean(value)
+        if follows == nil { warnings.append(tr("“gamepad.follow_letters” must be true or false; ignoring it.")) }
+        return follows
+    }
+
+    private static func backButtons(in json: Object, _ warnings: inout [String]) throws -> [PadButton: PadButton] {
+        let json = try object("gamepad", in: json)
+        var result: [PadButton: PadButton] = [:]
+        for button in Gamepad.backButtons {
+            let name = button.rawValue.lowercased()
+            guard let value = json[name] else { continue }
+            if value as? String == noButton {
+                result[button] = button
+            } else if let meaning = (value as? String).flatMap(PadButton.init), Gamepad.backButtonChoices.contains(meaning) {
+                result[button] = meaning
+            } else {
+                warnings.append(tr("“gamepad.\(name)” must be a button such as “LS”, or “none”; ignoring it."))
+            }
+        }
+        return result
+    }
+
+    private static let noButton = "none"
+
+    private static func json(for backButtons: [PadButton: PadButton]) -> Object {
+        Dictionary(uniqueKeysWithValues: backButtons.map { ($0.rawValue.lowercased(), $0 == $1 ? noButton : $1.rawValue) })
+    }
+
+    /// The part of a profile under "gamepad", or nil without a choice of its own.
+    private static func gamepadJSON(for profile: Profile) -> Object? {
+        var json = json(for: profile.backButtons)
+        if let follows = profile.followsLetters { json["follow_letters"] = follows }
+        return json.isEmpty ? nil : json
     }
 
     private static func layout(from json: Object, isBase: Bool, warnings: inout [String]) throws -> KeyLayout {
@@ -382,17 +468,27 @@ extension Configuration {
         ble["input_char"] = inputCharacteristic ?? NSNull()
         ble["address"] = controllerAddress ?? NSNull()
         ble["auto_connect"] = connectsAutomatically
+        ble["mode"] = bluetoothMode.rawValue
         json["ble"] = ble
 
         var usb = json["usb"] as? Object ?? [:]
         usb["mode"] = cableMode.rawValue
         json["usb"] = usb
 
+        var gamepadJSON = json["gamepad"] as? Object ?? [:]
+        gamepadJSON["type"] = gamepad.kind.rawValue
+        gamepadJSON["follow_letters"] = gamepad.followsLetters
+        gamepadJSON["rumble"] = rumble.rawValue
+        for button in Gamepad.backButtons { gamepadJSON[button.rawValue.lowercased()] = nil }
+        gamepadJSON.merge(Self.json(for: gamepad.backButtons)) { $1 }
+        json["gamepad"] = gamepadJSON
+
         var profilesJSON = (json["profiles"] as? Object ?? [:]).filter { skipped.contains($0.key) }
         for profile in profiles {
             var entry = Self.json(for: profile.layout)
             entry["match"] = profile.match
-            if let mode = profile.cableMode { entry["usb"] = ["mode": mode.rawValue] }
+            if let mode = profile.outputMode { entry["usb"] = ["mode": mode.rawValue] }
+            entry["gamepad"] = Self.gamepadJSON(for: profile)
             profilesJSON[profile.name] = entry
         }
         json["profiles"] = profilesJSON
@@ -419,7 +515,8 @@ extension Configuration {
         var json = Self.json(for: layout)
         json["name"] = profile.name
         json["match"] = profile.match
-        if let mode = profile.cableMode { json["usb"] = ["mode": mode.rawValue] }
+        if let mode = profile.outputMode { json["usb"] = ["mode": mode.rawValue] }
+        json["gamepad"] = Self.gamepadJSON(for: profile)
         return try JSONSerialization.data(
             withJSONObject: json, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         )
@@ -439,11 +536,18 @@ extension Configuration {
         }
         var warnings: [String] = []
         let layout = try Self.layout(from: json, isBase: false, warnings: &warnings)
-        let cableMode = try Self.cableMode(in: json, &warnings)
-        guard !layout.bindings.isEmpty else { throw ConfigurationError(tr("The file has no keys in it.")) }
+        let outputMode = try Self.outputMode("usb", in: json, &warnings)
+        let follows = try Self.followsLetters(in: json, &warnings)
+        let backButtons = try Self.backButtons(in: json, &warnings)
+        // A profile in which games see a game controller needs none
+        guard !layout.bindings.isEmpty || outputMode == .controller else { throw ConfigurationError(tr("The file has no keys in it.")) }
         let name = [json["name"] as? String ?? "", fallbackName, "Profile"]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }!
-        return (Profile(name: availableName(name), match: match, layout: layout, cableMode: cableMode), warnings)
+        let profile = Profile(
+            name: availableName(name), match: match, layout: layout, outputMode: outputMode, followsLetters: follows,
+            backButtons: backButtons
+        )
+        return (profile, warnings)
     }
 
     private static func json(for layout: KeyLayout) -> Object {

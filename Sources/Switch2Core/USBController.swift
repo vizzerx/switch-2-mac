@@ -1,12 +1,5 @@
 import Foundation
 
-/// What the controller is for games while it is connected by cable.
-public enum CableMode: String, CaseIterable, Sendable {
-    /// Games read the controller itself, so no keys are pressed.
-    case controller
-    case keys
-}
-
 /// The controller on USB.
 public enum USBController {
     public static let vendorID = 0x057E
@@ -24,6 +17,12 @@ public enum USBController {
     /// The last six bytes stand for the address of the host and are not stored.
     public static let start: [UInt8] = [
         0x03, 0x91, 0x00, 0x0D, 0x00, 0x08, 0x00, 0x00, 0x01, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    ]
+
+    /// Asks for report 0x09, the one it sends when new. Another program may have
+    /// chosen another, which stays until the controller is unplugged.
+    public static let selectReport: [UInt8] = [
+        0x03, 0x91, 0x00, 0x0A, 0x00, 0x04, 0x00, 0x00, reportID, 0x00, 0x00, 0x00,
     ]
 
     /// Tells games built on SDL which button is which, as SDL does not know this

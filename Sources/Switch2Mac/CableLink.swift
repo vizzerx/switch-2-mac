@@ -12,6 +12,8 @@ final class CableLink: @unchecked Sendable {
         case plugged(name: String)
         case started(isCalibrated: Bool)
         case failed(String)
+        /// The answer to `hold`.
+        case held(Bool)
         case power(PowerInfo)
         case unplugged
     }
@@ -27,6 +29,15 @@ final class CableLink: @unchecked Sendable {
     private var device: IOHIDDevice?
     private var isReading = false
     private var power: PowerInfo?
+    /// The controller while no other program may read it.
+    private var held: IOHIDDevice?
+    /// The newest rumble report, and whether the one before it is on its way.
+    private var waitingRumble: [UInt8]?
+    private var isSendingRumble = false
+    private var rumbleStatus = kIOReturnSuccess
+
+    /// Confined to `commands`. Open while the controller is held.
+    private var heldInterface: IOUSBHostInterface?
 
     private static let attempts = 4
 
@@ -49,7 +60,10 @@ final class CableLink: @unchecked Sendable {
             CableLink.from(context).unplugged(device)
         }, context)
         IOHIDManagerRegisterInputReportCallback(manager, { context, _, sender, _, _, bytes, count in
-            CableLink.from(context).read(UnsafeRawBufferPointer(start: bytes, count: count))
+            let link = CableLink.from(context)
+            // Reports keep coming here too while the controller is held
+            guard link.held == nil else { return }
+            link.read(UnsafeRawBufferPointer(start: bytes, count: count))
         }, context)
         IOHIDManagerSetDispatchQueue(manager, queue)
         let status = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
@@ -76,6 +90,7 @@ final class CableLink: @unchecked Sendable {
     private func unplugged(_ old: IOHIDDevice) {
         guard device === old else { return }
         device = nil
+        letGo()
         isReading = false
         power = nil
         engine.reset()
@@ -90,6 +105,120 @@ final class CableLink: @unchecked Sendable {
         guard let new = PowerInfo(reportByte: input[1]), new != power else { return }
         power = new
         onEvent(.power(new))
+    }
+
+    // MARK: Exclusive use
+
+    /// Keeps the controller from other programs, for when games see a virtual
+    /// one instead. The driver behind that leaves a held controller alone.
+    func hold() {
+        commands.async { [self] in
+            do {
+                if heldInterface == nil {
+                    let interface = try Self.openInterface()
+                    heldInterface = interface
+                    Self.prepareRumble(interface)
+                }
+            } catch {
+                Log.error("Cable: could not hold the commands: \(error)")
+                return queue.async { [self] in onEvent(.held(false)) }
+            }
+            queue.async { [self] in
+                let isHeld = seize()
+                if !isHeld { letGo() }
+                onEvent(.held(isHeld))
+            }
+        }
+    }
+
+    /// Gives the controller back to other programs.
+    func release() {
+        queue.async { [self] in letGo() }
+    }
+
+    /// A second handle on the device, because the first is open for sharing.
+    private func seize() -> Bool {
+        guard held == nil else { return true }
+        guard let device, let new = IOHIDDeviceCreate(kCFAllocatorDefault, IOHIDDeviceGetService(device)) else { return false }
+        let status = IOHIDDeviceOpen(new, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
+        guard status == kIOReturnSuccess else {
+            Log.error("Cable: could not hold the controller (\(Self.hex(status)))")
+            IOHIDDeviceClose(new, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
+            return false
+        }
+        let size = 256
+        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: size)
+        IOHIDDeviceRegisterInputReportCallback(new, buffer, size, { context, _, _, _, _, bytes, count in
+            CableLink.from(context).read(UnsafeRawBufferPointer(start: bytes, count: count))
+        }, Unmanaged.passUnretained(self).toOpaque())
+        IOHIDDeviceSetDispatchQueue(new, queue)
+        nonisolated(unsafe) let closing = (device: new, buffer: buffer)
+        // Not in the middle of a rumble report, which `commands` sends
+        IOHIDDeviceSetCancelHandler(new) { [commands] in
+            commands.async {
+                IOHIDDeviceClose(closing.device, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
+                closing.buffer.deallocate()
+            }
+        }
+        IOHIDDeviceActivate(new)
+        held = new
+        isSendingRumble = false
+        waitingRumble = nil
+        Log.info("Cable: held for the virtual gamepad")
+        return true
+    }
+
+    private func letGo() {
+        if let held {
+            self.held = nil
+            IOHIDDeviceCancel(held)
+            Log.info("Cable: no longer held")
+        }
+        commands.async { [self] in
+            heldInterface?.destroy()
+            heldInterface = nil
+        }
+    }
+
+    // MARK: Rumble
+
+    /// A report from `RumbleSignal`. Only goes out while the controller is held:
+    /// otherwise the game has the controller itself.
+    func rumble(_ report: [UInt8]) {
+        queue.async { [self] in
+            waitingRumble = report
+            sendRumble()
+        }
+    }
+
+    private func sendRumble() {
+        guard let held, !isSendingRumble, let report = waitingRumble else { return }
+        waitingRumble = nil
+        isSendingRumble = true
+        nonisolated(unsafe) let device = held
+        commands.async { [self] in
+            let status = IOHIDDeviceSetReport(
+                device, kIOHIDReportTypeOutput, CFIndex(RumbleSignal.usbReportID), report, report.count
+            )
+            queue.async { [self] in
+                if status != kIOReturnSuccess, status != rumbleStatus { Log.error("Cable: rumble not sent (\(Self.hex(status)))") }
+                rumbleStatus = status
+                isSendingRumble = false
+                sendRumble()
+            }
+        }
+    }
+
+    /// Best effort: without it the controller works but may not rumble.
+    private static func prepareRumble(_ interface: IOUSBHostInterface) {
+        do {
+            let send = try sender(interface)
+            _ = try send(ControllerCommand.features(.setMask, ControllerCommand.rumbleFeatures, byCable: true))
+            _ = try send(ControllerCommand.rumbleSetup(byCable: true))
+            _ = try send(ControllerCommand.features(.enable, ControllerCommand.rumbleFeatures, byCable: true))
+        } catch {
+            Log.error("Cable: rumble not prepared: \(error)")
+        }
     }
 
     // MARK: Commands
@@ -123,30 +252,14 @@ final class CableLink: @unchecked Sendable {
 
     /// Returns the stick calibration, or nil when it could not be read.
     private static func wakeUp() throws -> StickCalibration? {
-        let matching = IOServiceMatching("IOUSBHostInterface") as NSMutableDictionary
-        matching["IOPropertyMatch"] = [
-            "idVendor": USBController.vendorID, "idProduct": USBController.productID,
-            "bInterfaceNumber": USBController.commandInterface,
-        ]
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, matching)
-        guard service != 0 else { throw CableError.noInterface }
-        defer { IOObjectRelease(service) }
-        let interface = try IOUSBHostInterface(__ioService: service, options: [], queue: nil, interestHandler: nil)
+        let interface = try openInterface()
         // Given back at once: a game may want to send commands of its own
         defer { interface.destroy() }
 
-        let (output, input) = try bulkPipes(of: interface)
-        func send(_ command: [UInt8]) throws -> [UInt8] {
-            var count = 0
-            let data = NSMutableData(bytes: command, length: command.count)
-            try output.__sendIORequest(with: data, bytesTransferred: &count, completionTimeout: 1)
-            let reply = NSMutableData(length: 256)!
-            try input.__sendIORequest(with: reply, bytesTransferred: &count, completionTimeout: 1)
-            return Array((reply as Data).prefix(count))
-        }
-
+        let send = try sender(interface)
         _ = try send(USBController.start)
         // Best effort from here: the controller works without the rest
+        do { _ = try send(USBController.selectReport) } catch { Log.error("Cable: report not selected: \(error)") }
         _ = try? send(ControllerCommand.playerLights(1))
         func stick(_ address: UInt32) -> StickCalibration.Stick? {
             let command = ControllerCommand.spiRead(address: address, length: UInt8(ControllerCommand.stickBlockLength))
@@ -162,6 +275,38 @@ final class CableLink: @unchecked Sendable {
         calibration.left = left
         calibration.right = right
         return calibration
+    }
+
+    /// Sends one command and returns the reply.
+    private static func sender(_ interface: IOUSBHostInterface) throws -> ([UInt8]) throws -> [UInt8] {
+        let (output, input) = try bulkPipes(of: interface)
+        func exchange(_ command: [UInt8]) throws -> [UInt8] {
+            var count = 0
+            let data = NSMutableData(bytes: command, length: command.count)
+            try output.__sendIORequest(with: data, bytesTransferred: &count, completionTimeout: 1)
+            let reply = NSMutableData(length: 256)!
+            try input.__sendIORequest(with: reply, bytesTransferred: &count, completionTimeout: 0.3)
+            return Array((reply as Data).prefix(count))
+        }
+        /// The controller now and then drops the command after the first one.
+        /// All of these may be sent twice.
+        func send(_ command: [UInt8]) throws -> [UInt8] {
+            for _ in 0..<2 { if let reply = try? exchange(command) { return reply } }
+            return try exchange(command)
+        }
+        return send
+    }
+
+    private static func openInterface() throws -> IOUSBHostInterface {
+        let matching = IOServiceMatching("IOUSBHostInterface") as NSMutableDictionary
+        matching["IOPropertyMatch"] = [
+            "idVendor": USBController.vendorID, "idProduct": USBController.productID,
+            "bInterfaceNumber": USBController.commandInterface,
+        ]
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, matching)
+        guard service != 0 else { throw CableError.noInterface }
+        defer { IOObjectRelease(service) }
+        return try IOUSBHostInterface(__ioService: service, options: [], queue: nil, interestHandler: nil)
     }
 
     private static func bulkPipes(of interface: IOUSBHostInterface) throws -> (output: IOUSBHostPipe, input: IOUSBHostPipe) {

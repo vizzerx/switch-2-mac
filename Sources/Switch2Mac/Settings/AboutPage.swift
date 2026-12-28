@@ -22,6 +22,8 @@ struct AboutPage: SettingsContent {
         SettingsSection(tr("Components")) {
             LicenseRow(title: "Sparkle", detail: tr("Software updates"), file: "Sparkle-LICENSE")
                 .indexed("Sparkle", tags: ["credits", "open source"])
+            LicenseRow(title: "OpenJoystickDriver", detail: tr("Game Controller"), file: "OpenJoystickDriver-LICENSE")
+                .indexed("OpenJoystickDriver", tags: ["credits", "open source"])
             LicenseRow(title: "SettingsKit", detail: tr("Settings structure and search"), file: "SettingsKit-LICENSE")
                 .indexed("SettingsKit", tags: ["credits", "open source"])
         }

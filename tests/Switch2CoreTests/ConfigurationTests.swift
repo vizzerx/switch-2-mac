@@ -101,18 +101,37 @@ private func key(_ configuration: Configuration, _ profile: Profile?, _ input: P
         #expect(wrong.warnings.count == 2 && wrong.configuration == standard)
     }
 
-    @Test func cableModes() throws {
+    @Test func outputModes() throws {
         let standard = try parse("{}").configuration
-        #expect(standard.cableMode == .controller && !standard.uses(.keys))
+        #expect(standard.cableMode == .controller && !standard.uses(.keys, byCable: true))
+        #expect(standard.bluetoothMode == .keys && !standard.uses(.controller, byCable: false))
         let mixed = try parse(#"{"profiles": {"A": {"usb": {"mode": "keys"}}, "B": {}, "C": {"usb": {"mode": "x"}}}}"#)
-        #expect(mixed.configuration.profiles.map(\.cableMode) == [.keys, nil, nil] && mixed.warnings.count == 1)
-        #expect(mixed.configuration.uses(.keys) && mixed.configuration.uses(.controller))
+        #expect(mixed.configuration.profiles.map(\.outputMode) == [.keys, nil, nil] && mixed.warnings.count == 1)
+        #expect(mixed.configuration.uses(.keys, byCable: true) && mixed.configuration.uses(.controller, byCable: true))
 
         let source = mixed.configuration
         let copies = try source.profiles.prefix(2).map {
             try standard.importProfile(source.exportProfile($0), fallbackName: "File").profile
         }
-        #expect(copies.map(\.cableMode) == [.keys, nil])
+        #expect(copies.map(\.outputMode) == [.keys, nil])
+    }
+
+    @Test func aProfileForAGameControllerNeedsNoKeys() throws {
+        let json = #"{"name": "Pad", "usb": {"mode": "controller"}, "gamepad": {"follow_letters": true}}"#
+        let profile = try Configuration.standard.importProfile(Data(json.utf8), fallbackName: "File").profile
+        #expect(profile.outputMode == .controller && profile.followsLetters == true)
+        #expect(throws: ConfigurationError.self) {
+            try Configuration.standard.importProfile(Data(#"{"usb": {"mode": "keys"}}"#.utf8), fallbackName: "File")
+        }
+    }
+
+    @Test func gamepadSettings() throws {
+        let read = try parse(#"{"ble": {"mode": "controller"}, "gamepad": {"type": "xbox-apple", "follow_letters": true}}"#)
+        #expect(read.configuration.bluetoothMode == .controller && read.configuration.gamepad.kind == .xboxApple)
+        #expect(read.configuration.gamepad.followsLetters && read.warnings.isEmpty)
+        let wrong = try parse(#"{"ble": {"mode": 1}, "gamepad": {"type": "wii", "follow_letters": 1, "gl": "GR", "gr": 2, "rumble": true}}"#)
+        let standard = try parse("{}").configuration
+        #expect(wrong.warnings.count == 6 && wrong.configuration == standard)
     }
 
     @Test func modesCycle() throws {
@@ -199,7 +218,13 @@ private func key(_ configuration: Configuration, _ profile: Profile?, _ input: P
         configuration.connectsAutomatically = false
         configuration.sendsMotion = true
         configuration.cableMode = .keys
-        configuration.profiles[0].cableMode = .controller
+        configuration.gamepad.kind = .dualSense
+        configuration.gamepad.followsLetters = true
+        configuration.profiles[0].outputMode = .controller
+        configuration.profiles[0].followsLetters = false
+        configuration.gamepad.backButtons = [.gl: .leftStick, .gr: .rightStick]
+        configuration.profiles[0].backButtons = [.gl: .up, .gr: .gr]
+        configuration.rumble = .light
         configuration.nextProfileButton = nil
         try store.save(configuration)
 
@@ -208,9 +233,26 @@ private func key(_ configuration: Configuration, _ profile: Profile?, _ input: P
         #expect(loaded.profiles.map(\.layout) == configuration.profiles.map(\.layout))
         #expect(loaded.mode == .profile(loaded.profiles[1].id))
         #expect(loaded.dsu == configuration.dsu && loaded.controllerAddress == "abc")
-        #expect(loaded.cableMode == .keys && loaded.profiles.map(\.cableMode) == [.controller, nil])
-        #expect(loaded.profiles.map { loaded.cableMode(for: $0) } == [.controller, .keys] && loaded.cableMode(for: nil) == .keys)
-        #expect(loaded.uses(.controller) && loaded.uses(.keys))
+        #expect(loaded.cableMode == .keys && loaded.profiles.map(\.outputMode) == [.controller, nil])
+        #expect(loaded.profiles.map { loaded.outputMode(for: $0, byCable: false) } == [.controller, .keys])
+        #expect(loaded.uses(.controller, byCable: false) && loaded.gamepad == configuration.gamepad)
+        #expect(loaded.profiles.map(\.followsLetters) == [false, nil])
+        #expect(loaded.profiles.map { loaded.gamepad(for: $0).followsLetters } == [false, true])
+        #expect(loaded.gamepad(for: loaded.profiles[0]).kind == .dualSense)
+        #expect(loaded.rumble == .light)
+        #expect(loaded.gamepad(for: loaded.profiles[0]).backButtons == [.gl: .up, .gr: .gr])
+        #expect(loaded.gamepad(for: loaded.profiles[1]).backButtons == [.gl: .leftStick, .gr: .rightStick])
+        let shared = try Configuration.standard.importProfile(loaded.exportProfile(loaded.profiles[0]), fallbackName: "File")
+        #expect(shared.profile.followsLetters == false && shared.profile.outputMode == .controller)
+        #expect(shared.profile.backButtons == [.gl: .up, .gr: .gr])
+        // A choice that is taken back leaves the file as well
+        configuration.gamepad.backButtons = [:]
+        configuration.profiles[0].backButtons = [:]
+        configuration.profiles[0].followsLetters = nil
+        try store.save(configuration)
+        let reset = store.load()
+        #expect(reset.configuration.gamepad.backButtons.isEmpty && reset.configuration.profiles[0].backButtons.isEmpty)
+        #expect(reset.warnings.isEmpty)
         #expect(!loaded.connectsAutomatically && loaded.sendsMotion && loaded.nextProfileButton == nil)
         #expect(try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path) == ["mappings.json"])
     }

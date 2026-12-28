@@ -48,7 +48,7 @@ struct SetupView: View {
             number: 1, title: tr("Accessibility"), isDone: model.canPostKeys,
             detail: model.hasRequestedKeys && !model.canPostKeys
                 ? tr("Turn on \(AppInfo.name) in the Accessibility list. This step completes by itself.")
-                : tr("Lets the app press keys in your games.")
+                : tr("Lets the app press keys and create the game controller.")
         ) {
             Button(model.hasRequestedKeys ? tr("Open System Settings") : tr("Allow…"), action: model.requestKeyPermission)
         }

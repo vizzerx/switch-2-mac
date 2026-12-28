@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func applicationDidFinishLaunching(_ notification: Notification) {
         Log.info("Starting \(AppInfo.name) \(AppInfo.version)")
         model = AppModel()
+        model.showSetup = { [weak self] in self?.showSetup() }
         followLanguage()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -75,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             menu.addItem(item)
         }
         if model.isWired {
-            menu.addItem(label(model.isGamepad ? tr("By Cable, as Game Controller") : tr("By Cable, Sending Keys")))
+            menu.addItem(label(tr("Connected by Cable")))
         } else {
             menu.addItem(item(model.phase.actionTitle, #selector(toggleConnection)))
         }
@@ -91,6 +92,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         profiles.isEnabled = true
         profiles.submenu = makeProfileMenu()
         menu.addItem(profiles)
+        let output = item(tr("Games See: \((model.isGamepad ? OutputMode.controller : .keys).title)"), nil)
+        output.submenu = makeOutputMenu()
+        menu.addItem(output)
         menu.addItem(item(tr("Settings…"), #selector(showSettings), key: ","))
         if model.updater.isAvailable {
             menu.addItem(item(tr("Check for Updates…"), #selector(checkForUpdates)))
@@ -113,6 +117,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         menu.addItem(.separator())
         add(tr("Default"), .defaultLayout)
         for profile in model.configuration.profiles { add(profile.name, .profile(profile.id)) }
+        return menu
+    }
+
+    /// For the profile in use, so it can be tried in a game right away.
+    private func makeOutputMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for mode in OutputMode.allCases {
+            let choice = item(mode.title, #selector(chooseOutput))
+            choice.representedObject = mode
+            choice.state = model.outputMode == mode ? .on : .off
+            menu.addItem(choice)
+        }
+        guard model.isGamepad, model.gamepadState == .ready else { return menu }
+        menu.addItem(.separator())
+        menu.addItem(label(tr("A, B, X and Y")))
+        for follows in [false, true] {
+            let choice = item(LetterChoice.title(follows), #selector(chooseLetters))
+            choice.representedObject = follows
+            choice.state = model.followsLetters == follows ? .on : .off
+            menu.addItem(choice)
+        }
         return menu
     }
 
@@ -153,24 +179,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         model.update { $0.mode = mode }
     }
 
+    @objc private func chooseOutput(_ sender: NSMenuItem) {
+        guard let mode = sender.representedObject as? OutputMode else { return }
+        model.setOutputMode(mode)
+    }
+
+    @objc private func chooseLetters(_ sender: NSMenuItem) {
+        guard let follows = sender.representedObject as? Bool else { return }
+        model.setFollowsLetters(follows)
+    }
+
     // MARK: Windows
 
     @objc private func showSetup() {
         if setupWindow == nil {
-            let window = NSWindow(contentViewController: NSHostingController(
-                rootView: SetupView(model: model) { [weak self] in self?.setupWindow?.close() }
-            ))
-            window.styleMask = [.titled, .closable, .fullSizeContentView]
-            window.title = tr("Set Up \(AppInfo.name)")
-            window.titleVisibility = .hidden
-            window.titlebarAppearsTransparent = true
-            window.isReleasedWhenClosed = false
-            window.delegate = self
-            window.center()
-            setupWindow = window
+            setupWindow = makeAssistant(
+                tr("Set Up \(AppInfo.name)"), SetupView(model: model) { [weak self] in self?.setupWindow?.close() }
+            )
         }
         UserDefaults.standard.set(true, forKey: Self.setupSeenKey)
         bringForward(setupWindow)
+    }
+
+    private func makeAssistant(_ title: String, _ content: some View) -> NSWindow {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: content))
+        window.styleMask = [.titled, .closable, .fullSizeContentView]
+        window.title = title
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        return window
     }
 
     @objc private func showSettings() {

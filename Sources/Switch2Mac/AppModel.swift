@@ -43,6 +43,18 @@ final class AppModel {
     @ObservationIgnored private var cable: CableLink!
     /// Whether the controller is on a cable, which takes the place of Bluetooth.
     private(set) var isWired = false
+    private enum Hold { case none, asked, held, refused }
+    /// Whether this app keeps the wired controller to itself, so that games only see the virtual one.
+    private var hold = Hold.none
+    @ObservationIgnored private var rumble: RumblePlayer!
+    @ObservationIgnored private var gamepad: VirtualGamepad!
+    /// The game controller for games instead of the real one.
+    private(set) var gamepadState = VirtualGamepad.State.off
+    /// Opens the setup assistant.
+    @ObservationIgnored var showSetup: () -> Void = {}
+    /// The settings the engine sends to the gamepad with, or nil while it does not.
+    @ObservationIgnored private var fedGamepad: Gamepad?
+    @ObservationIgnored private var hasSDLNames: Bool?
     @ObservationIgnored private var isOwnWindowInFront = false
     @ObservationIgnored private var store: ConfigurationStore
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
@@ -51,7 +63,7 @@ final class AppModel {
     @ObservationIgnored private var hasWarnedOfLowBattery = false
     @ObservationIgnored private var frontmostIdentifiers: [String] = []
 
-    static let supportFolder = URL.applicationSupportDirectory.appending(path: AppInfo.name)
+    nonisolated static let supportFolder = URL.applicationSupportDirectory.appending(path: AppInfo.name)
     private static let legacyFile = URL.applicationSupportDirectory
         .appending(path: "Switch2Bridge/mappings.json")
 
@@ -74,6 +86,15 @@ final class AppModel {
         cable = CableLink(engine: engine) { [weak self] event in
             Task { @MainActor in self?.handle(event) }
         }
+        rumble = RumblePlayer { [link = link!, cable = cable!] connection, report in
+            switch connection {
+            case .usb: cable.rumble(report)
+            case .bluetooth: link.rumble(report)
+            }
+        }
+        gamepad = VirtualGamepad(onRumble: rumble.follow) { [weak self] state in
+            Task { @MainActor in self?.handle(state) }
+        }
         report(loaded)
         syncDSU()
         observeSystem()
@@ -81,7 +102,7 @@ final class AppModel {
         configureLink()
         configureShortcut()
         connectIfAutomatic()
-        followCableMode()
+        followOutputMode()
         cable.watch()
     }
 
@@ -118,7 +139,7 @@ final class AppModel {
 
     private func configureShortcut() {
         // If no app gets keys there is no layout to switch, and the button belongs to the game
-        engine.setShortcut(isWired && !configuration.uses(.keys) ? nil : configuration.nextProfileButton) { [weak self] in
+        engine.setShortcut(isWired && hold != .held && !configuration.uses(.keys, byCable: true) ? nil : configuration.nextProfileButton) { [weak self] in
             Task { @MainActor in self?.switchToNextProfile() }
         }
     }
@@ -138,12 +159,56 @@ final class AppModel {
 
     var isConnected: Bool { if case .connected = phase { true } else { false } }
 
-    /// Whether games read the controller itself instead of keys.
-    var isGamepad: Bool {
-        isWired && configuration.cableMode(for: configuration.profiles.first { $0.id == activeProfileID }) == .controller
+    /// What the active profile asks for on the connection in use.
+    var outputMode: OutputMode {
+        configuration.outputMode(for: activeProfile, byCable: isWired)
     }
 
-    func disconnect() { link.disconnect() }
+    /// Whether games see a game controller instead of keys. When it
+    /// cannot be created the controller presses keys.
+    var isGamepad: Bool {
+        guard outputMode == .controller else { return false }
+        return switch gamepadState {
+        case _ where isWired: true
+        case .ready, .starting: true
+        case .off, .needsPermission, .failed: false
+        }
+    }
+
+    private var activeProfile: Profile? { configuration.profiles.first { $0.id == activeProfileID } }
+
+    var followsLetters: Bool { configuration.gamepad(for: activeProfile).followsLetters }
+
+    /// Changes the active profile, or the setting for every app.
+    func setFollowsLetters(_ follows: Bool) {
+        let profile = activeProfileID
+        update { configuration in
+            if let index = configuration.profiles.firstIndex(where: { $0.id == profile }) {
+                configuration.profiles[index].followsLetters = follows
+            } else {
+                configuration.gamepad.followsLetters = follows
+            }
+        }
+    }
+
+    /// Changes the active profile, or the setting for every app.
+    func setOutputMode(_ mode: OutputMode) {
+        let profile = activeProfileID
+        update { configuration in
+            if let index = configuration.profiles.firstIndex(where: { $0.id == profile }) {
+                configuration.profiles[index].outputMode = mode
+            } else {
+                configuration.cableMode = mode
+                configuration.bluetoothMode = mode
+            }
+        }
+        if mode == .controller, !isWired { checkGamepad() }
+    }
+
+    func disconnect() {
+        rumble.stopNow()
+        link.disconnect()
+    }
 
     func toggleConnection() {
         guard !isWired else { return }  // unplugging is what ends that
@@ -152,8 +217,11 @@ final class AppModel {
 
     /// Leaves no key held, no unsaved change and no open port behind.
     func shutDown() {
+        rumble.stopNow()
         link.disconnectAndWait()
         engine.releaseAllKeys()
+        engine.setGamepad(nil)
+        gamepad.stopAndWait()
         SDLSupport.set(false)
         SDLSupport.finish()
         dsu.stop()
@@ -166,24 +234,31 @@ final class AppModel {
         switch event {
         case .plugged(let name):
             isWired = true
+            hold = .none
             wiredName = name
             link.disconnectAndWait()
             handle(.phase(.connecting))
             motion = .off
             connectionError = nil
-            cable.start()
+            suspendKeys()
+            let cable = cable!
+            gamepad.stop { cable.start() }
         case .started(let calibrated):
             guard isWired else { return }
-            followCableMode()
+            followOutputMode()
             handle(.phase(.connected(name: wiredName, identifier: "")))
             isCalibrated = calibrated
+        case .held(let isHeld):
+            guard isWired, hold == .asked else { return }
+            hold = isHeld ? .held : .refused
+            followOutputMode()
         case .power(let power):
             handle(ControllerLink.Event.power(power))
         case .failed(let reason):
             guard isWired else { return }
             isWired = false
             handle(.phase(.idle))
-            followCableMode()
+            followOutputMode()
             connectIfAutomatic()
             // Last, because a new connection clears the problem before it
             handle(.problem(tr("The controller did not start on the cable. Unplug it and plug it in again. \(reason)")))
@@ -191,27 +266,111 @@ final class AppModel {
             guard isWired else { return }
             isWired = false
             handle(.phase(.idle))
-            followCableMode()
+            followOutputMode()
             connectIfAutomatic()
         }
     }
 
     /// Keys and gamepad at once would make a game react twice.
-    private func followCableMode() {
+    private func followOutputMode() {
+        followGamepad()
         suspendKeys()
         configureShortcut()
-        SDLSupport.set(configuration.uses(.controller))
+        let needsNames = configuration.uses(.controller, byCable: true)
+        if hasSDLNames != needsNames { SDLSupport.set(needsNames) }
+        hasSDLNames = needsNames
     }
 
     private func suspendKeys() {
         engine.setSuspended(isOwnWindowInFront || isGamepad)
+        // Games keep seeing the gamepad in a profile with keys, but at rest
+        let wanted = isGamepad && (!isWired || hold == .held) && gamepadState == .ready ? configuration.gamepad(for: activeProfile) : nil
+        rumble.configure(rumbleConnection, strength: configuration.rumble, followsGames: wanted != nil)
+        guard wanted != fedGamepad else { return }  // a change lets go of all buttons
+        fedGamepad = wanted
+        guard let wanted else { return engine.setGamepad(nil) }
+        let gamepad = gamepad!
+        engine.setGamepad { gamepad.send(wanted.frame($0, $1)) }
     }
+
+    // MARK: Gamepad
+
+    /// How rumble reaches the controller. By cable a controller that is not
+    /// held belongs to the game.
+    private var rumbleConnection: RumbleSignal.Connection? {
+        guard isConnected else { return nil }
+        return isWired ? (hold == .held ? .usb : nil) : .bluetooth
+    }
+
+    var canTestRumble: Bool { rumbleConnection != nil && configuration.rumble != .off }
+
+    func testRumble() { rumble.test() }
+
+    private func followGamepad() {
+        if isWired { return followGamepadByCable() }
+        let isNeeded = isConnected && configuration.uses(.controller, byCable: false)
+        // Once there it stays, at rest, until the app quits or a cable is plugged in. Gamepads
+        // that come and go can leave the controller service of macOS stuck until a restart
+        // while CrossOver is open.
+        if !isNeeded, gamepadState == .ready { return }
+        gamepad.show(isNeeded ? configuration.gamepad.kind : nil)
+    }
+
+    /// The driver takes a wired controller for itself unless this app holds it first.
+    private func followGamepadByCable() {
+        guard isConnected, canPostKeys, configuration.uses(.controller, byCable: true) else { return }
+        switch hold {
+        case .none:
+            hold = .asked
+            cable.hold()
+        case .held: gamepad.show(configuration.gamepad.kind)
+        case .asked, .refused: break
+        }
+    }
+
+    /// Back to the controller itself when the virtual one does not work.
+    private func giveUpGamepadByCable() {
+        rumble.stopNow()
+        hold = .refused
+        let cable = cable!
+        gamepad.stop { cable.release() }
+    }
+
+    private func handle(_ state: VirtualGamepad.State) {
+        let old = gamepadState
+        gamepadState = state
+        suspendKeys()
+        if isWired {
+            switch state {
+            case .needsPermission, .failed: giveUpGamepadByCable()
+            case .off, .starting, .ready: break
+            }
+            return
+        }
+        if state == .needsPermission, old != state, outputMode == .controller {
+            banner.show(
+                tr("The game controller needs permission"), detail: tr("Allow Accessibility in the setup assistant."), style: .warning
+            )
+        }
+        if case .failed(let reason) = state, state != old {
+            notify(tr("Pressing keys instead of a game controller"), reason)
+        }
+    }
+
+    /// After the user chose it.
+    func checkGamepad() {
+        if canPostKeys { gamepad.refresh() } else { showSetup() }
+    }
+
+    // MARK: Events
 
     private func handle(_ event: ControllerLink.Event) {
         switch event {
         case .phase(let phase):
             let wasConnected = isConnected
             self.phase = phase
+            followGamepad()
+            suspendKeys()  // rumble follows the connection too
             dsu.setConnected(isConnected)
             if isConnected || phase == .idle { needsSync = false }
             if isConnected {
@@ -219,7 +378,8 @@ final class AppModel {
                 if !wasConnected {
                     banner.show(
                         tr("Controller connected"),
-                        detail: isGamepad ? tr("Games see a game controller.") : tr("Layout: \(activeProfileName)"),
+                        detail: outputMode == .controller && gamepadState != .needsPermission
+                            ? tr("Games see a game controller.") : tr("Profile: \(activeProfileName)"),
                         style: .success
                     )
                 }
@@ -269,11 +429,10 @@ final class AppModel {
         change(&new)
         guard new != configuration else { return }
         let dsuChanged = new.dsu != configuration.dsu
-        let cableChanged = [CableMode.controller, .keys].contains { new.uses($0) != configuration.uses($0) }
         configuration = new
         applyProfile()
         configureLink()
-        if cableChanged { followCableMode() } else { configureShortcut() }
+        followOutputMode()
         if dsuChanged { syncDSU() }
         pendingSave?.cancel()
         pendingSave = Task { [weak self] in
@@ -293,7 +452,7 @@ final class AppModel {
         report(loaded)
         applyProfile()
         configureLink()
-        followCableMode()
+        followOutputMode()
         syncDSU()
     }
 
@@ -398,6 +557,10 @@ final class AppModel {
         if canPostKeys != trusted {
             canPostKeys = trusted
             Log.info("Accessibility: \(trusted ? "allowed" : "not allowed")")
+            if trusted {
+                followOutputMode()
+                gamepad.refresh()
+            }
         }
     }
 

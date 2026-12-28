@@ -61,7 +61,6 @@
 "Controller connected" = "เชื่อมต่อจอยแล้ว";
 "Could not save the settings. %@" = "บันทึกการตั้งค่าไม่ได้ %@";
 "Hold SYNC on the controller" = "กดปุ่ม SYNC บนจอยค้างไว้";
-"Layout: %@" = "โปรไฟล์: %@";
 "Other buttons only call the console." = "ปุ่มอื่นจะเรียกหาเครื่อง Switch เท่านั้น";
 
 /* Settings: controller, general, analog output */
@@ -83,11 +82,10 @@
 "Connection" = "การเชื่อมต่อ";
 "DSU Server" = "เซิร์ฟเวอร์ DSU";
 "DSU server" = "เซิร์ฟเวอร์ DSU";
-"Emulators such as Dolphin, Cemu and Ryujinx can read the sticks as true analog input through a DSU (cemuhook) client." = "emulator เช่น Dolphin, Cemu และ Ryujinx อ่านก้านแบบอนาล็อกเต็มรูปแบบได้ผ่าน DSU (cemuhook)";
+"Emulators such as Dolphin and Cemu can read the sticks as true analog input through a DSU (cemuhook) client." = "emulator เช่น Dolphin และ Cemu อ่านก้านแบบอนาล็อกเต็มรูปแบบได้ผ่าน DSU (cemuhook)";
 "Experimental. Uses more of the controller's battery. Leave it off if no game needs it." = "ฟีเจอร์ทดลอง ใช้แบตเตอรี่จอยมากขึ้น ถ้าไม่มีเกมที่ต้องใช้ให้ปิดไว้";
 "Files" = "ไฟล์";
 "Gives emulators the gyroscope and accelerometer." = "ส่งค่าไจโรและการเอียงของจอยให้ emulator";
-"Hold the button for half a second for the next layout. A key set for it is sent when you let go sooner." = "กดปุ่มค้างครึ่งวินาทีเพื่อไปโปรไฟล์ถัดไป ถ้าตั้งคีย์ไว้ให้ปุ่มนี้ด้วย คีย์จะส่งเมื่อปล่อยก่อนครบเวลา";
 "Hold the small SYNC button on the controller until its lights sweep." = "กดปุ่ม SYNC เล็กๆ บนจอยค้างไว้จนไฟวิ่ง";
 "Hold to Switch Profile" = "กดค้างเพื่อสลับโปรไฟล์";
 "Hold to switch profile" = "กดค้างเพื่อสลับโปรไฟล์";
@@ -95,8 +93,6 @@
 "Input Test" = "ทดสอบปุ่ม";
 "Keys are not sent while this window is in front, so you can try the controller here." = "ระหว่างที่หน้าต่างนี้อยู่ด้านหน้า แอปจะไม่ส่งคีย์ออกไป จึงลองกดจอยได้เลย";
 "Language" = "ภาษา";
-"Layout in Use" = "โปรไฟล์ที่ใช้อยู่";
-"Layout in use" = "โปรไฟล์ที่ใช้อยู่";
 "Left stick" = "ก้านซ้าย";
 "List" = "รายการ";
 "Logs" = "บันทึกการทำงาน (log)";
@@ -128,7 +124,6 @@
 "Starting…" = "กำลังเริ่ม…";
 "Status" = "สถานะ";
 "The controller is looking for its console. Hold SYNC to connect it to this Mac." = "จอยกำลังเรียกหาเครื่อง Switch ให้กดปุ่ม SYNC ค้างไว้เพื่อเชื่อมต่อกับ Mac เครื่องนี้";
-"Updates" = "การอัปเดต";
 "Waiting for an emulator" = "กำลังรอ emulator";
 "Waits for the controller while the app is open. Disconnect stops it until you connect again." = "รอจอยตลอดเวลาที่เปิดแอปอยู่ ถ้ากดยกเลิกการเชื่อมต่อ แอปจะหยุดรอจนกว่าจะสั่งเชื่อมต่อใหม่";
 "Working" = "ทำงานอยู่";
@@ -193,7 +188,6 @@
 /* Layouts and profiles */
 "Add App" = "เพิ่มแอป";
 "Add Profile" = "เพิ่มโปรไฟล์";
-"Analog Output" = "เอาต์พุตอนาล็อก";
 "Apps" = "แอป";
 "Back Buttons" = "ปุ่มด้านหลัง";
 "Change Key…" = "เปลี่ยนคีย์…";
@@ -215,7 +209,6 @@
 "Import…" = "นำเข้า…";
 "In use" = "ใช้อยู่";
 "Key for %@" = "คีย์ของ %@";
-"Layouts" = "โปรไฟล์";
 "Left Stick" = "ก้านซ้าย";
 "Left Stick Down" = "ก้านซ้ายลง";
 "Left Stick Left" = "ก้านซ้ายไปทางซ้าย";
@@ -251,7 +244,6 @@
 "The profile is used while one of these apps is in front. Bundle IDs, app names and executable names all work." = "ใช้โปรไฟล์นี้เมื่อแอปใดแอปหนึ่งในรายการอยู่ด้านหน้า ใส่ได้ทั้ง bundle ID ชื่อแอป และชื่อไฟล์โปรแกรม";
 "Threshold" = "ระยะ";
 "Use Default" = "ใช้ค่าเริ่มต้น";
-"Use Default Layout" = "ใช้ตามค่าเริ่มต้น";
 
 /* Setup assistant */
 "Accessibility" = "การช่วยการเข้าถึง";
@@ -263,7 +255,7 @@
 "Done" = "เสร็จสิ้น";
 "Hold the small SYNC button on the controller until its lights sweep. Other buttons only call the console." = "กดปุ่ม SYNC เล็กๆ บนจอยค้างไว้จนไฟวิ่ง ปุ่มอื่นจะเรียกหาเครื่อง Switch เท่านั้น";
 "Later" = "ไว้ทีหลัง";
-"Lets the app press keys in your games." = "ให้แอปกดปุ่มคีย์บอร์ดในเกมแทนคุณได้";
+"Lets the app press keys and create the game controller." = "ให้แอปกดคีย์และสร้างจอยเกมได้";
 "Open System Settings" = "เปิดการตั้งค่าระบบ";
 "Press Connect, then hold the small SYNC button on the controller." = "กดเชื่อมต่อ แล้วกดปุ่ม SYNC เล็กๆ บนจอยค้างไว้";
 "Step %lld" = "ขั้นที่ %lld";
@@ -271,18 +263,54 @@
 "Turn on %@ in the Bluetooth list." = "เปิดสวิตช์ %@ ในรายการ Bluetooth";
 "Two permissions, then your controller." = "อนุญาตสองอย่าง แล้วเชื่อมต่อจอย";
 "You can come back here from Settings › General." = "กลับมาหน้านี้ได้จาก การตั้งค่า › ทั่วไป";
-"“usb.mode” must be “controller” or “keys”; ignoring it." = "“usb.mode” ต้องเป็น “controller” หรือ “keys” จึงข้ามค่านี้";
 "The controller did not offer its USB commands." = "จอยไม่เปิดช่องรับคำสั่งผ่าน USB";
 "The controller did not start on the cable. Unplug it and plug it in again. %@" = "จอยไม่ทำงานผ่านสาย ลองถอดแล้วเสียบใหม่ %@";
 "Games see a game controller." = "เกมจะเห็นเป็นจอยเกม";
-"By Cable, as Game Controller" = "ต่อด้วยสาย เป็นจอยเกม";
-"By Cable, Sending Keys" = "ต่อด้วยสาย ส่งเป็นคีย์";
-"USB Cable" = "สาย USB";
-"As a game controller, the sticks are fully analog. Not every game recognizes it; a profile can choose keys instead. Open the game after this app." = "เมื่อเป็นจอยเกม ก้านจะเป็นอนาล็อกเต็มรูปแบบ แต่ไม่ใช่ทุกเกมที่มองเห็น เลือกให้ส่งเป็นคีย์แทนได้ในแต่ละโปรไฟล์ ให้เปิดเกมหลังจากเปิดแอปนี้";
-"Choose keys for games that do not recognize the controller." = "เลือกกดคีย์สำหรับเกมที่มองไม่เห็นจอย";
-"Default (%@)" = "ค่าเริ่มต้น (%@)";
-"When connected by cable" = "เมื่อต่อด้วยสาย";
-"Act as a game controller" = "เป็นจอยเกม";
-"Press keys" = "กดคีย์";
 "Only over Bluetooth" = "ใช้ได้เฉพาะ Bluetooth";
 "Connected by cable." = "ต่อด้วยสายแล้ว";
+
+/* Game controller */
+"A, B, X and Y" = "ปุ่ม A, B, X และ Y";
+"Connected by Cable" = "ต่อด้วยสายอยู่";
+"Game Controller" = "จอยเกม";
+"Games See" = "เกมมองเห็นเป็น";
+"Games See: %@" = "เกมมองเห็นเป็น: %@";
+"Games see" = "เกมมองเห็นเป็น";
+"Keyboard" = "คีย์บอร์ด";
+"Looks like" = "เห็นเป็นจอย";
+"OpenJoystickDriver could not create the game controller." = "OpenJoystickDriver สร้างจอยเกมไม่ได้";
+"macOS does not let OpenJoystickDriver create the game controller." = "macOS ไม่ยอมให้ OpenJoystickDriver สร้างจอยเกม";
+"Another copy of OpenJoystickDriver is open and lacks permissions. Quit it and try again." = "มี OpenJoystickDriver อีกตัวเปิดอยู่และยังไม่ได้รับสิทธิ์ ให้ออกจากตัวนั้นแล้วลองใหม่";
+"OpenJoystickDriver does not answer (%@, %lld)." = "OpenJoystickDriver ไม่ตอบ (%@, %lld)";
+"OpenJoystickDriver is missing from this app." = "ไม่มี OpenJoystickDriver ในแอปนี้";
+"Pressing keys instead of a game controller" = "ส่งเป็นคีย์แทนจอยเกม";
+"The game controller needs permission" = "จอยเกมต้องได้รับสิทธิ์ก่อน";
+"Allow Accessibility in the setup assistant." = "อนุญาตการช่วยการเข้าถึงในตัวช่วยตั้งค่า";
+"Try Again" = "ลองใหม่";
+"“%@.mode” must be “controller” or “keys”; ignoring it." = "“%@.mode” ต้องเป็น “controller” หรือ “keys” จึงข้ามค่านี้";
+"“gamepad.type” must be “xbox”, “xbox-apple” or “dualsense”; using “xbox”." = "“gamepad.type” ต้องเป็น “xbox”, “xbox-apple” หรือ “dualsense” จึงใช้ “xbox”";
+"As a game controller, the sticks are fully analog. Games that do not recognize it need the keyboard." = "เมื่อเป็นจอยเกม ก้านจะเป็นอนาล็อกเต็มรูปแบบ ถ้าเกมไม่รู้จักจอยให้ใช้คีย์บอร์ด";
+"Default (%@)" = "ค่าเริ่มต้น (%@)";
+"Emulators" = "Emulator";
+"For profiles in which games see a game controller. Games show the button names of this type. Xbox works with most games." = "ใช้กับทุกโปรไฟล์ที่ให้เกมเห็นเป็นจอยเกม เกมจะแสดงชื่อปุ่มตามชนิดนี้ แบบ Xbox ใช้ได้กับเกมส่วนใหญ่";
+"Game Controller Type" = "ชนิดจอยเกม";
+"Game Controller by Cable Only" = "จอยเกมเฉพาะตอนเสียบสาย";
+"Game Controller over Bluetooth Only" = "จอยเกมเฉพาะตอนใช้ Bluetooth";
+"Hold the button for half a second for the next profile. A key set for it is sent when you let go sooner." = "กดปุ่มค้างครึ่งวินาทีเพื่อไปโปรไฟล์ถัดไป ถ้าตั้งคีย์ไว้ให้ปุ่มนี้ด้วย คีย์จะส่งเมื่อปล่อยก่อนครบเวลา";
+"Match letter" = "ตรงตามตัวอักษร";
+"Match position" = "ตรงตามตำแหน่ง";
+"Match position: the lowest button is the lowest one on an Xbox controller, its A. Match letter: A is A, as printed." = "ตรงตามตำแหน่ง: ปุ่มล่าง (B) เป็นปุ่มล่างของจอย Xbox ซึ่งคือ A ตรงตามตัวอักษร: กด A ได้ A ตามที่พิมพ์บนปุ่ม";
+"Profile in Use" = "โปรไฟล์ที่ใช้อยู่";
+"Profile in use" = "โปรไฟล์ที่ใช้อยู่";
+"Profiles" = "โปรไฟล์";
+"The keys below are for profiles that use the keyboard." = "คีย์ด้านล่างใช้กับโปรไฟล์ที่เป็นคีย์บอร์ด";
+"This profile presses no keys. Its keys are kept and come back when you choose Keyboard." = "โปรไฟล์นี้ไม่ส่งคีย์ คีย์ที่ตั้งไว้ยังอยู่ และจะกลับมาเมื่อเลือกคีย์บอร์ด";
+"“gamepad.follow_letters” must be true or false; ignoring it." = "“gamepad.follow_letters” ต้องเป็น true หรือ false จึงข้ามค่านี้";
+"%@ acts as" = "ปุ่ม %@ ใช้แทน";
+"Rumble" = "การสั่น";
+"Test" = "ทดสอบ";
+"Test the rumble" = "ทดสอบการสั่น";
+"Light" = "เบา";
+"Normal" = "ปกติ";
+"“gamepad.%@” must be a button such as “LS”, or “none”; ignoring it." = "“gamepad.%@” ต้องเป็นชื่อปุ่ม เช่น “LS” หรือ “none” จึงข้ามค่านี้";
+"“gamepad.rumble” must be “off”, “light” or “normal”; using “normal”." = "“gamepad.rumble” ต้องเป็น “off”, “light” หรือ “normal” จึงใช้ “normal”";

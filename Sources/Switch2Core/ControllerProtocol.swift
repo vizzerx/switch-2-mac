@@ -33,12 +33,20 @@ public enum ControllerCommand {
     }
 
     public static let motionFeature: UInt8 = 0x04
+    /// Buttons, sticks and rumble. Only a cable needs this for rumble.
+    public static let rumbleFeatures: UInt8 = 0x23
     /// Buttons, sticks, motion and rumble: the set the console asks for.
     public static let consoleFeatures: UInt8 = 0x2F
 
+    /// Prepares the actuators, as the console and SDL do. What the values mean is not known.
+    public static func rumbleSetup(byCable: Bool) -> [UInt8] {
+        [0x0A, 0x91, byCable ? 0 : 1, 0x08, 0, 0x14, 0, 0, 0x01] + [UInt8](repeating: 0xFF, count: 8)
+            + [0x35, 0x00, 0x46] + [UInt8](repeating: 0, count: 8)
+    }
+
     /// Feature select, byte for byte as the console sends it over Bluetooth.
-    public static func features(_ action: FeatureAction, _ flags: UInt8) -> [UInt8] {
-        [0x0C, 0x91, 0x01, action.rawValue, 0, 0x04, 0, 0, flags, 0, 0, 0]
+    public static func features(_ action: FeatureAction, _ flags: UInt8, byCable: Bool = false) -> [UInt8] {
+        [0x0C, 0x91, byCable ? 0 : 1, action.rawValue, 0, 0x04, 0, 0, flags, 0, 0, 0]
     }
 
     /// The action a feature select reply answers, or nil for any other reply.
@@ -81,6 +89,9 @@ public enum ControllerIdentity {
     public static let motionCharacteristic = "ab7de9be-89fe-49ad-828f-118f09df7fd2"
     public static let commandCharacteristic = "649d4ac9-8eb7-4e6c-af44-1ea54fe5f005"
     public static let responseCharacteristic = "c765a961-d9d8-4d36-a20a-5315b111836a"
+
+    /// Takes the rumble of the Pro Controller.
+    public static let rumbleCharacteristic = "cc483f51-9258-427d-a939-630c31f72b05"
 
     static let vendorPrefix = "7492866c"
     static let bluetoothBaseSuffix = "-0000-1000-8000-00805f9b34fb"

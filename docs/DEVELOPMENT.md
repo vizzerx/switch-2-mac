@@ -8,6 +8,25 @@ swift test                                      # no controller or permissions n
 ARCHS="arm64 x86_64" ./scripts/build_app.sh     # universal build
 ```
 
+## OpenJoystickDriver
+
+macOS only lets apps with an entitlement from Apple create a gamepad. OpenJoystickDriver has it, so
+`build_app.sh` puts its notarized app into `Contents/Helpers`, unchanged. `scripts/fetch_driver.sh` downloads
+the pinned version once and checks its hash and signer.
+
+`VirtualGamepad.swift` starts it as a child process, not through Launch Services. macOS then counts the
+Accessibility permission of this app for it. `sandbox-exec` keeps it from the service that places menu bar
+icons, and its window is closed as soon as it opens, because it has no settings for either. If it fails to
+start twice, it is started without the sandbox, with its icon. After changing the pinned version, check that
+neither shows, also with no `~/Library/Application Support/OpenJoystickDriver`.
+
+`ojd virtual feed` prints what games ask of the motors. `RumblePlayer` turns that into the reports of
+`RumbleSignal`, which go to a Bluetooth characteristic of their own, or by cable to HID report 0x02 while the
+controller is held.
+
+Do not create or remove virtual gamepads in tests while CrossOver is open: `gamecontrollerd` can get stuck in
+the kernel, which only a restart clears.
+
 ## Translations
 
 Texts are written in English inside `tr("…")`, and `App/th.lproj/Localizable.strings` has the Thai ones.
@@ -20,6 +39,9 @@ For another language, add a folder like it, list the language in `CFBundleLocali
 ./scripts/create_signing_identity.sh    # once
 ./scripts/make_release.sh 1.1.0         # tests, then writes dist/release; publishes nothing
 ```
+
+Write what is new in `docs/releases/VERSION.md` first. It becomes the notes in the update window, and with
+`install.md` added those of the GitHub release.
 
 Releases are tagged `mac-v1.1.0`. Plain `v1.x` tags belong to the Python app.
 

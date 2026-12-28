@@ -31,7 +31,10 @@ public final class InputEngine: Sendable {
         var gyroBias = GyroBias()
         var stillness = StillnessCalibrator()
         var shortcut = Shortcut()
+        var gamepad: Gamepad?
     }
+
+    public typealias Gamepad = @Sendable (InputMask, StickAxes) -> Void
 
     /// A button that does something else when it is held. Its own key has to
     /// wait until the button is up, so it is sent as a short tap.
@@ -89,7 +92,7 @@ public final class InputEngine: Sendable {
     }
 
     private func handle(_ report: InputReport, update: (inout State) -> Void) {
-        let (axes, motion, motionTime) = state.withLockUnchecked { state in
+        let (axes, motion, motionTime, gamepad) = state.withLockUnchecked { state in
             update(&state)
             let axes = state.calibration.axes(report)
             let active = Self.activeInputs(
@@ -100,9 +103,20 @@ public final class InputEngine: Sendable {
             state.snapshot.reportCount += 1
             trackShortcut(&state)
             updateKeys(&state)
-            return (axes, state.motion, state.motionTime)
+            return (axes, state.motion, state.motionTime, state.gamepad)
         }
+        gamepad?(report.buttons, axes)
         dsu?.push(report.buttons, axes, motion: motion, motionTime: motion == nil ? nil : motionTime)
+    }
+
+    /// Hands every state of the controller to `gamepad`. The one before it is
+    /// told that all is let go.
+    public func setGamepad(_ gamepad: Gamepad?) {
+        let old = state.withLockUnchecked { state in
+            defer { state.gamepad = gamepad }
+            return state.gamepad
+        }
+        old?(InputMask(), StickAxes())
     }
 
     public func setGyroBias(_ bias: GyroBias) {
@@ -209,7 +223,7 @@ public final class InputEngine: Sendable {
 
     /// Forgets the controller's state after a disconnect.
     public func reset() {
-        state.withLockUnchecked { state in
+        let gamepad = state.withLockUnchecked { state in
             release(&state)
             state.snapshot = Snapshot()
             state.calibration = StickCalibration()
@@ -217,8 +231,10 @@ public final class InputEngine: Sendable {
             state.gyroBias = GyroBias()
             state.shortcut.phase = .up
             state.shortcut.generation += 1
+            return state.gamepad
         }
-        // Emulators would go on with the last buttons and sticks otherwise
+        // Games would go on with the last buttons and sticks otherwise
+        gamepad?(InputMask(), StickAxes())
         dsu?.push(InputMask(), StickAxes())
     }
 
