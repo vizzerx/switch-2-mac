@@ -74,7 +74,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             item.attributedTitle = wrapped(error)
             menu.addItem(item)
         }
-        menu.addItem(item(model.phase.actionTitle, #selector(toggleConnection)))
+        if model.isWired {
+            menu.addItem(label(model.isGamepad ? tr("By Cable, as Game Controller") : tr("By Cable, Sending Keys")))
+        } else {
+            menu.addItem(item(model.phase.actionTitle, #selector(toggleConnection)))
+        }
         if !model.canPostKeys {
             menu.addItem(item(tr("Allow Accessibility to Send Keys…"), #selector(showSetup)))
         }

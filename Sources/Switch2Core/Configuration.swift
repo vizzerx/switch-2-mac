@@ -8,12 +8,18 @@ public struct Profile: Identifiable, Equatable, Sendable {
     /// Bundle IDs, app names or executable names.
     public var match: [String]
     public var layout: KeyLayout
+    /// Nil follows the setting for every app.
+    public var cableMode: CableMode?
 
-    public init(id: UUID = UUID(), name: String, match: [String] = [], layout: KeyLayout = KeyLayout()) {
+    public init(
+        id: UUID = UUID(), name: String, match: [String] = [], layout: KeyLayout = KeyLayout(),
+        cableMode: CableMode? = nil
+    ) {
         self.id = id
         self.name = name
         self.match = match
         self.layout = layout
+        self.cableMode = cableMode
     }
 
     /// Whole names only, ignoring case.
@@ -67,6 +73,15 @@ public struct Configuration: Equatable, Sendable {
     public var connectsAutomatically = true
     /// Whether DSU clients get the gyroscope and accelerometer.
     public var sendsMotion = false
+    /// For the default layout and every profile without a choice of its own.
+    public var cableMode = CableMode.controller
+
+    public func cableMode(for profile: Profile?) -> CableMode { profile?.cableMode ?? cableMode }
+
+    /// Whether the controller has this role in any app.
+    public func uses(_ mode: CableMode) -> Bool {
+        cableMode == mode || profiles.contains { $0.cableMode == mode }
+    }
     /// Held to switch to the next profile, or nil for no shortcut.
     public var nextProfileButton: PadButton? = .c
 
@@ -208,6 +223,8 @@ extension Configuration {
             }
         }
 
+        result.configuration.cableMode = try cableMode(in: json, &warnings) ?? .controller
+
         if let profiles = json["profiles"] {
             if let profiles = profiles as? Object {
                 parseProfiles(profiles, order: json["profile_order"] as? [String] ?? [], &result, &warnings)
@@ -249,13 +266,21 @@ extension Configuration {
                 }
                 var layoutWarnings: [String] = []
                 let layout = try layout(from: json, isBase: false, warnings: &layoutWarnings)
+                let cableMode = try cableMode(in: json, &layoutWarnings)
                 warnings += layoutWarnings.map { tr("Profile \(name): \($0)") }
-                result.configuration.profiles.append(Profile(name: name, match: match, layout: layout))
+                result.configuration.profiles.append(Profile(name: name, match: match, layout: layout, cableMode: cableMode))
             } catch {
                 warnings.append(tr("Profile \(name) was ignored. \(error.localizedDescription)"))
                 result.skippedProfiles.insert(name)
             }
         }
+    }
+
+    private static func cableMode(in json: Object, _ warnings: inout [String]) throws -> CableMode? {
+        guard let value = try object("usb", in: json)["mode"] else { return nil }
+        let mode = (value as? String).flatMap(CableMode.init)
+        if mode == nil { warnings.append(tr("“usb.mode” must be “controller” or “keys”; ignoring it.")) }
+        return mode
     }
 
     private static func layout(from json: Object, isBase: Bool, warnings: inout [String]) throws -> KeyLayout {
@@ -359,10 +384,15 @@ extension Configuration {
         ble["auto_connect"] = connectsAutomatically
         json["ble"] = ble
 
+        var usb = json["usb"] as? Object ?? [:]
+        usb["mode"] = cableMode.rawValue
+        json["usb"] = usb
+
         var profilesJSON = (json["profiles"] as? Object ?? [:]).filter { skipped.contains($0.key) }
         for profile in profiles {
             var entry = Self.json(for: profile.layout)
             entry["match"] = profile.match
+            if let mode = profile.cableMode { entry["usb"] = ["mode": mode.rawValue] }
             profilesJSON[profile.name] = entry
         }
         json["profiles"] = profilesJSON
@@ -389,6 +419,7 @@ extension Configuration {
         var json = Self.json(for: layout)
         json["name"] = profile.name
         json["match"] = profile.match
+        if let mode = profile.cableMode { json["usb"] = ["mode": mode.rawValue] }
         return try JSONSerialization.data(
             withJSONObject: json, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         )
@@ -408,10 +439,11 @@ extension Configuration {
         }
         var warnings: [String] = []
         let layout = try Self.layout(from: json, isBase: false, warnings: &warnings)
+        let cableMode = try Self.cableMode(in: json, &warnings)
         guard !layout.bindings.isEmpty else { throw ConfigurationError(tr("The file has no keys in it.")) }
         let name = [json["name"] as? String ?? "", fallbackName, "Profile"]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }!
-        return (Profile(name: availableName(name), match: match, layout: layout), warnings)
+        return (Profile(name: availableName(name), match: match, layout: layout, cableMode: cableMode), warnings)
     }
 
     private static func json(for layout: KeyLayout) -> Object {

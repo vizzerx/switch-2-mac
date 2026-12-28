@@ -74,7 +74,7 @@ private struct SettingsWindow: View {
                 .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 320)
         } detail: {
             if let page = context.selectedGroup.wrappedValue {
-                PageView(page: page, context: context).id(page.id)
+                PageView(page: page, title: profile(at: page.id)?.name ?? page.title, context: context).id(page.id)
             }
         }
         .task(id: pages.map(\.id)) { selectPage() }
@@ -92,7 +92,10 @@ private struct SettingsWindow: View {
                     ForEach(context.nodes) { section in
                         Section(section.title) {
                             ForEach(section.children ?? []) { page in
-                                PageLabel(node: page, isActive: isActive(page)).tag(page.id)
+                                PageLabel(
+                                    title: profile(at: page.id)?.name ?? page.title,
+                                    systemImage: page.systemImage, isActive: isActive(page)
+                                ).tag(page.id)
                             }
                         }
                     }
@@ -146,10 +149,19 @@ private struct SettingsWindow: View {
         }
     }
 
-    /// Marks the layout in use. By position, as any page may share its title.
+    /// Marks the layout in use.
     private func isActive(_ page: SettingsNode) -> Bool {
-        let index = model.configuration.profiles.firstIndex { $0.id == model.activeProfileID }.map { $0 + 1 } ?? 0
-        return layouts.indices.contains(index) && layouts[index].id == page.id
+        layouts.contains { $0.id == page.id } && profile(at: page.id)?.id == model.activeProfileID
+    }
+
+    /// The profile a page belongs to, by position, as any page may share its title.
+    ///
+    /// Its name has to come from here: SettingsKit takes pages with the same ID
+    /// for equal, so SwiftUI does not draw a page again when only its title changed.
+    private func profile(at page: UUID) -> Profile? {
+        let profiles = model.configuration.profiles
+        guard let index = layouts.firstIndex(where: { $0.id == page }), profiles.indices.contains(index - 1) else { return nil }
+        return profiles[index - 1]
     }
 
     /// The default layout, then the profiles.
@@ -176,6 +188,7 @@ private struct SettingsWindow: View {
 
 private struct PageView: View {
     let page: SettingsGroupConfiguration
+    let title: String
     let context: SettingsPresentationContext
 
     var body: some View {
@@ -189,23 +202,24 @@ private struct PageView: View {
                     context.completeReveal(request)
                 }
         }
-        .navigationTitle(page.title)
+        .navigationTitle(title)
     }
 }
 
 private struct PageLabel: View {
-    let node: SettingsNode
+    let title: String
+    let systemImage: String?
     let isActive: Bool
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: node.systemImage ?? "gearshape.fill")
+            Image(systemName: systemImage ?? "gearshape.fill")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.white)
                 .frame(width: 20, height: 20)
                 .background(color.gradient, in: .rect(cornerRadius: 5))
                 .accessibilityHidden(true)
-            Text(node.title).lineLimit(1)
+            Text(title).lineLimit(1)
             Spacer(minLength: 0)
             if isActive {
                 Image(systemName: "checkmark")
@@ -218,7 +232,7 @@ private struct PageLabel: View {
     }
 
     private var color: Color {
-        switch node.systemImage {
+        switch systemImage {
         case "gamecontroller.fill": .red
         case "dot.radiowaves.left.and.right": .blue
         case "keyboard.fill": .indigo

@@ -17,8 +17,9 @@ Play Mac games with a Nintendo Switch 2 Pro Controller, over Bluetooth.
 
 </div>
 
-macOS does not support this controller by itself. Switch 2 Mac sits in the menu bar, connects to it and
-turns its buttons and sticks into key presses for games, or into analog input for emulators.
+macOS does not support this controller by itself. Switch 2 Mac sits in the menu bar and connects to it. Over
+Bluetooth it turns the buttons and sticks into key presses for games, or into analog input for emulators. With
+a USB-C cable, games see a real gamepad.
 
 ## Features
 
@@ -29,6 +30,7 @@ turns its buttons and sticks into key presses for games, or into analog input fo
 - **Any keyboard layout.** Keys are sent by position, so Thai, French or any other layout can be active.
 - **Analog sticks for emulators** such as Dolphin, Cemu and Ryujinx, through a DSU (cemuhook) server.
 - **Motion for emulators.** Experimental, off by default.
+- **A real gamepad over USB-C.** With a cable, games see the controller itself, with fully analog sticks.
 - **Battery level** in the menu, with a warning when it runs low.
 - **Input test** that lights up each button you press.
 - **Profiles as files**, to share the keys of a game.
@@ -67,6 +69,15 @@ never appears in the Bluetooth settings of macOS.
 The app waits for the controller whenever it is open, so it also picks up one you are pairing with
 something else. Choose **Stop Waiting** in the menu first, or turn off **Connect automatically**.
 
+### With a cable
+
+Plug the controller in with USB-C while the app is open. SYNC is not needed, and the pairing with your
+Switch 2 stays as it is. Open the game after the app, so that it knows which button is which.
+
+Tested with CrossOver and Ryujinx. Games that only use Apple's game controller support do not see it. For
+those, open the game's profile and set **When connected by cable** to **Press keys**. The choice for all other
+games is on the **Controller** page. Motion only works over Bluetooth.
+
 ## Set up your games
 
 <img src="docs/images/menu.png" width="260" align="right" alt="The menu: battery, disconnect, profile, settings">
@@ -101,7 +112,7 @@ older build. Choose **Allow…** in the setup assistant to replace it.
 
 `~/Library/Application Support/Switch 2 Mac/mappings.json`. On first launch it is copied from Switch2
 Bridge if that has one. The format is the same, plus `profile_order`,
-`ble.auto_connect`, `dsu.motion` and `shortcuts.next_profile` (a button name, or `null` for off).
+`ble.auto_connect`, `dsu.motion`, `usb.mode` (`controller` or `keys`, also in a profile) and `shortcuts.next_profile` (a button name, or `null` for off).
 
 - A key is a character (`"e"`), a name (`"<enter>"`, `"<up>"`, `"<f5>"`), a key code (`"<key:82>"`) or
   `null` for none.
@@ -120,6 +131,8 @@ change its settings.
   [BlueRetro](https://github.com/darthcloud/BlueRetro) for the command protocol
 - [SDL](https://github.com/libsdl-org/SDL) (zlib) and [Dolphin](https://github.com/dolphin-emu/dolphin) for
   the motion axes and gyroscope calibration
+- [procon2-mac](https://github.com/caqlayan/procon2-mac) (MIT) by Arda Caglayan Ercan, for how the controller
+  starts over USB
 - [cemuhook-protocol](https://github.com/v1993/cemuhook-protocol)
 - [Sparkle](https://sparkle-project.org) (MIT)
 - [SettingsKit](https://github.com/Aeastr/SettingsKit) by Aeastr (MIT)

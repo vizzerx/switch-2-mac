@@ -101,6 +101,20 @@ private func key(_ configuration: Configuration, _ profile: Profile?, _ input: P
         #expect(wrong.warnings.count == 2 && wrong.configuration == standard)
     }
 
+    @Test func cableModes() throws {
+        let standard = try parse("{}").configuration
+        #expect(standard.cableMode == .controller && !standard.uses(.keys))
+        let mixed = try parse(#"{"profiles": {"A": {"usb": {"mode": "keys"}}, "B": {}, "C": {"usb": {"mode": "x"}}}}"#)
+        #expect(mixed.configuration.profiles.map(\.cableMode) == [.keys, nil, nil] && mixed.warnings.count == 1)
+        #expect(mixed.configuration.uses(.keys) && mixed.configuration.uses(.controller))
+
+        let source = mixed.configuration
+        let copies = try source.profiles.prefix(2).map {
+            try standard.importProfile(source.exportProfile($0), fallbackName: "File").profile
+        }
+        #expect(copies.map(\.cableMode) == [.keys, nil])
+    }
+
     @Test func modesCycle() throws {
         var configuration = try parse(#"{"profiles": {"A": {}, "B": {}}}"#).configuration
         let expected: [ProfileMode] = [.defaultLayout] + configuration.profiles.map { .profile($0.id) } + [.automatic]
@@ -184,6 +198,8 @@ private func key(_ configuration: Configuration, _ profile: Profile?, _ input: P
         configuration.controllerAddress = "abc"
         configuration.connectsAutomatically = false
         configuration.sendsMotion = true
+        configuration.cableMode = .keys
+        configuration.profiles[0].cableMode = .controller
         configuration.nextProfileButton = nil
         try store.save(configuration)
 
@@ -192,6 +208,9 @@ private func key(_ configuration: Configuration, _ profile: Profile?, _ input: P
         #expect(loaded.profiles.map(\.layout) == configuration.profiles.map(\.layout))
         #expect(loaded.mode == .profile(loaded.profiles[1].id))
         #expect(loaded.dsu == configuration.dsu && loaded.controllerAddress == "abc")
+        #expect(loaded.cableMode == .keys && loaded.profiles.map(\.cableMode) == [.controller, nil])
+        #expect(loaded.profiles.map { loaded.cableMode(for: $0) } == [.controller, .keys] && loaded.cableMode(for: nil) == .keys)
+        #expect(loaded.uses(.controller) && loaded.uses(.keys))
         #expect(!loaded.connectsAutomatically && loaded.sendsMotion && loaded.nextProfileButton == nil)
         #expect(try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path) == ["mappings.json"])
     }

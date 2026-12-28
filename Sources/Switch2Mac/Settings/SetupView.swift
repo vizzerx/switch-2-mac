@@ -68,13 +68,13 @@ struct SetupView: View {
     private var controller: some View {
         SetupStep(
             number: 3, title: model.isConnected ? model.phase.title : tr("Controller"), isDone: model.isConnected,
-            detail: model.isConnected ? tr("Connected. Hold SYNC again each time you want to reconnect.")
+            detail: model.isWired ? tr("Connected by cable.") : model.isConnected ? tr("Connected. Hold SYNC again each time you want to reconnect.")
                 : model.phase == .idle ? model.connectionError ?? tr("Press Connect, then hold the small SYNC button on the controller.")
                 : tr("Hold the small SYNC button on the controller until its lights sweep. Other buttons only call the console.")
         ) {
             if model.phase != .idle { ProgressView().controlSize(.small) }
             Button(model.phase == .idle ? tr("Connect") : tr("Cancel"), action: model.toggleConnection)
-                .disabled(model.bluetoothAccess != .allowed)
+                .disabled(model.bluetoothAccess != .allowed || model.isWired)
         }
     }
 }

@@ -40,6 +40,10 @@ final class AppModel {
     @ObservationIgnored let dsu = DSUServer()
     @ObservationIgnored let updater = Updater()
     @ObservationIgnored private var link: ControllerLink!
+    @ObservationIgnored private var cable: CableLink!
+    /// Whether the controller is on a cable, which takes the place of Bluetooth.
+    private(set) var isWired = false
+    @ObservationIgnored private var isOwnWindowInFront = false
     @ObservationIgnored private var store: ConfigurationStore
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     @ObservationIgnored private let banner = ScreenBanner()
@@ -64,6 +68,10 @@ final class AppModel {
             layout: loaded.configuration.defaultLayout.resolved(), output: SystemKeyOutput(), dsu: dsu
         )
         link = ControllerLink(engine: engine) { [weak self] event in
+            // The end of the Bluetooth connection may be reported after the cable took over
+            Task { @MainActor in if let self, !self.isWired { self.handle(event) } }
+        }
+        cable = CableLink(engine: engine) { [weak self] event in
             Task { @MainActor in self?.handle(event) }
         }
         report(loaded)
@@ -73,11 +81,14 @@ final class AppModel {
         configureLink()
         configureShortcut()
         connectIfAutomatic()
+        followCableMode()
+        cable.watch()
     }
 
     // MARK: Connection
 
     func connect() {
+        guard !isWired else { return }
         connectionError = nil
         refreshPermissions()
         // The port may have been freed since, for example by quitting another bridge
@@ -106,7 +117,8 @@ final class AppModel {
     }
 
     private func configureShortcut() {
-        engine.setShortcut(configuration.nextProfileButton) { [weak self] in
+        // If no app gets keys there is no layout to switch, and the button belongs to the game
+        engine.setShortcut(isWired && !configuration.uses(.keys) ? nil : configuration.nextProfileButton) { [weak self] in
             Task { @MainActor in self?.switchToNextProfile() }
         }
     }
@@ -114,27 +126,85 @@ final class AppModel {
     private func switchToNextProfile() {
         update { $0.mode = $0.nextMode }
         let isAutomatic = configuration.mode == .automatic
-        banner.show(isAutomatic ? tr("Automatic") : activeProfileName, detail: isAutomatic ? activeProfileName : nil)
+        banner.show(
+            isAutomatic ? tr("Automatic") : activeProfileName,
+            detail: isAutomatic ? activeProfileName : isGamepad ? tr("Games see a game controller.") : nil
+        )
     }
 
     /// Set after a button press that only called the console.
     private(set) var needsSync = false
+    @ObservationIgnored private var wiredName = ""
 
     var isConnected: Bool { if case .connected = phase { true } else { false } }
+
+    /// Whether games read the controller itself instead of keys.
+    var isGamepad: Bool {
+        isWired && configuration.cableMode(for: configuration.profiles.first { $0.id == activeProfileID }) == .controller
+    }
 
     func disconnect() { link.disconnect() }
 
     func toggleConnection() {
+        guard !isWired else { return }  // unplugging is what ends that
         if phase == .idle { connect() } else { disconnect() }
     }
 
     /// Leaves no key held, no unsaved change and no open port behind.
     func shutDown() {
         link.disconnectAndWait()
+        engine.releaseAllKeys()
+        SDLSupport.set(false)
+        SDLSupport.finish()
         dsu.stop()
         if pendingSave != nil { saveNow() }
         Log.info("Quit")
         Log.flush()
+    }
+
+    private func handle(_ event: CableLink.Event) {
+        switch event {
+        case .plugged(let name):
+            isWired = true
+            wiredName = name
+            link.disconnectAndWait()
+            handle(.phase(.connecting))
+            motion = .off
+            connectionError = nil
+            cable.start()
+        case .started(let calibrated):
+            guard isWired else { return }
+            followCableMode()
+            handle(.phase(.connected(name: wiredName, identifier: "")))
+            isCalibrated = calibrated
+        case .power(let power):
+            handle(ControllerLink.Event.power(power))
+        case .failed(let reason):
+            guard isWired else { return }
+            isWired = false
+            handle(.phase(.idle))
+            followCableMode()
+            connectIfAutomatic()
+            // Last, because a new connection clears the problem before it
+            handle(.problem(tr("The controller did not start on the cable. Unplug it and plug it in again. \(reason)")))
+        case .unplugged:
+            guard isWired else { return }
+            isWired = false
+            handle(.phase(.idle))
+            followCableMode()
+            connectIfAutomatic()
+        }
+    }
+
+    /// Keys and gamepad at once would make a game react twice.
+    private func followCableMode() {
+        suspendKeys()
+        configureShortcut()
+        SDLSupport.set(configuration.uses(.controller))
+    }
+
+    private func suspendKeys() {
+        engine.setSuspended(isOwnWindowInFront || isGamepad)
     }
 
     private func handle(_ event: ControllerLink.Event) {
@@ -147,7 +217,11 @@ final class AppModel {
             if isConnected {
                 connectionError = nil
                 if !wasConnected {
-                    banner.show(tr("Controller connected"), detail: tr("Layout: \(activeProfileName)"), style: .success)
+                    banner.show(
+                        tr("Controller connected"),
+                        detail: isGamepad ? tr("Games see a game controller.") : tr("Layout: \(activeProfileName)"),
+                        style: .success
+                    )
                 }
             } else {
                 isCalibrated = false
@@ -195,10 +269,11 @@ final class AppModel {
         change(&new)
         guard new != configuration else { return }
         let dsuChanged = new.dsu != configuration.dsu
+        let cableChanged = [CableMode.controller, .keys].contains { new.uses($0) != configuration.uses($0) }
         configuration = new
         applyProfile()
         configureLink()
-        configureShortcut()
+        if cableChanged { followCableMode() } else { configureShortcut() }
         if dsuChanged { syncDSU() }
         pendingSave?.cancel()
         pendingSave = Task { [weak self] in
@@ -218,7 +293,7 @@ final class AppModel {
         report(loaded)
         applyProfile()
         configureLink()
-        configureShortcut()
+        followCableMode()
         syncDSU()
     }
 
@@ -275,8 +350,8 @@ final class AppModel {
         // In this app's own window the controller is there to test, not to type,
         // and the profile of the app behind it stays selected.
         let isSelf = app.processIdentifier == ProcessInfo.processInfo.processIdentifier
-        engine.setSuspended(isSelf)
-        guard !isSelf else { return }
+        isOwnWindowInFront = isSelf
+        guard !isSelf else { return suspendKeys() }
         frontmostIdentifiers = app.profileIdentifiers
         applyProfile()
     }
@@ -288,6 +363,8 @@ final class AppModel {
             Log.info("Profile: \(profile?.name ?? Configuration.defaultLayoutName) (in front: \(frontmostIdentifiers.joined(separator: " / ")))")
         }
         engine.setLayout(configuration.resolvedLayout(for: profile))
+        // The profile also decides between keys and a game controller
+        suspendKeys()
     }
 
     // MARK: DSU

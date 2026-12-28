@@ -200,6 +200,43 @@ struct ProfileDetails: SettingsContent {
             ProfileAppsRows(model: model, profileID: profileID)
                 .indexed(tr("Apps"), tags: ["game", "match", "automatic"])
         }
+        SettingsSection(footer: tr("Choose keys for games that do not recognize the controller.")) {
+            ProfileCableRow(model: model, profileID: profileID)
+                .indexed(tr("USB Cable"), tags: ["usb", "cable", "wired", "gamepad", "analog"])
+        }
+    }
+}
+
+private struct ProfileCableRow: View {
+    let model: AppModel
+    let profileID: Profile.ID
+
+    var body: some View {
+        Picker(tr("When connected by cable"), selection: mode) {
+            Text(tr("Default (\(model.configuration.cableMode.title))")).tag(CableMode?.none)
+            Divider()
+            ForEach(CableMode.allCases, id: \.self) { Text($0.title).tag(CableMode?.some($0)) }
+        }
+    }
+
+    private var mode: Binding<CableMode?> {
+        Binding {
+            model.configuration.profiles.first { $0.id == profileID }?.cableMode
+        } set: { mode in
+            model.update { configuration in
+                guard let index = configuration.profiles.firstIndex(where: { $0.id == profileID }) else { return }
+                configuration.profiles[index].cableMode = mode
+            }
+        }
+    }
+}
+
+extension CableMode {
+    var title: String {
+        switch self {
+        case .controller: tr("Act as a game controller")
+        case .keys: tr("Press keys")
+        }
     }
 }
 

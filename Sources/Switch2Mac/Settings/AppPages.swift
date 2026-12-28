@@ -13,6 +13,9 @@ struct ControllerPage: SettingsContent {
                 .indexed(tr("Connect Automatically"), tags: ["reconnect", "startup", "launch"])
             PinRow(model: model).indexed(tr("Only Use This Controller"), tags: ["pin", "address"])
         }
+        SettingsSection(tr("USB Cable"), footer: tr("As a game controller, the sticks are fully analog. Not every game recognizes it; a profile can choose keys instead. Open the game after this app.")) {
+            CableRow(model: model).indexed(tr("USB Cable"), tags: ["usb", "cable", "wired", "gamepad", "analog"])
+        }
         SettingsSection(tr("Input Test"), footer: tr("Keys are not sent while this window is in front, so you can try the controller here.")) {
             InputTest().indexed(tr("Input Test"), tags: ["buttons", "sticks", "calibration"])
         }
@@ -48,7 +51,9 @@ private struct ConnectionRow: View {
                         .accessibilityLabel(tr("Battery \(power.summary)"))
                 }
                 if model.phase != .idle, model.phase != .waiting, !model.isConnected { ProgressView().controlSize(.small) }
-                Button(model.phase == .idle ? tr("Connect") : model.phase.actionTitle, action: model.toggleConnection)
+                if !model.isWired {
+                    Button(model.phase == .idle ? tr("Connect") : model.phase.actionTitle, action: model.toggleConnection)
+                }
             }
             if model.needsSync { SyncHint() }
             if !model.isConnected, let error = model.connectionError {
@@ -83,6 +88,18 @@ private struct AutomaticConnectionRow: View {
     }
 }
 
+private struct CableRow: View {
+    let model: AppModel
+
+    var body: some View {
+        Picker(tr("When connected by cable"), selection: Binding { model.configuration.cableMode } set: { mode in
+            model.update { $0.cableMode = mode }
+        }) {
+            ForEach(CableMode.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+    }
+}
+
 private struct PinRow: View {
     let model: AppModel
 
@@ -93,7 +110,7 @@ private struct PinRow: View {
     }
 
     private var connected: String? {
-        if case .connected(_, let identifier) = model.phase { identifier } else { nil }
+        if !model.isWired, case .connected(_, let identifier) = model.phase { identifier } else { nil }
     }
 
     private var isPinned: Binding<Bool> {
@@ -388,7 +405,7 @@ private struct MotionRow: View {
         if model.configuration.sendsMotion, model.isConnected {
             LabeledContent(tr("Motion status")) {
                 switch model.motion {
-                case .off: Text(tr("Off"))
+                case .off: Text(model.isWired ? tr("Only over Bluetooth") : tr("Off"))
                 case .starting: Text(tr("Starting…"))
                 case .streaming: Text(tr("Working"))
                 case .failed(let reason): Text(reason).foregroundStyle(.red)
