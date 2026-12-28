@@ -2,7 +2,7 @@
 
 <img src="docs/images/hero.jpg" width="820" alt="Switch 2 Mac: a Switch 2 Pro Controller in front of a MacBook that runs a game">
 
-# Switch 2 Mac
+# Switch 2 Mac: use a Switch 2 Pro Controller on macOS
 
 Play Mac games with a Nintendo Switch 2 Pro Controller, over Bluetooth or USB-C.
 

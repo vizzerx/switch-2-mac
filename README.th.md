@@ -2,7 +2,7 @@
 
 <img src="docs/images/hero.jpg" width="820" alt="Switch 2 Mac จอย Switch 2 Pro Controller อยู่หน้า MacBook ที่เปิดเกมอยู่">
 
-# Switch 2 Mac
+# Switch 2 Mac: ใช้จอย Switch 2 Pro Controller บน Mac
 
 เล่นเกมบน Mac ด้วย Nintendo Switch 2 Pro Controller ผ่าน Bluetooth หรือสาย USB-C
 
