@@ -15,10 +15,13 @@ macOS only lets apps with an entitlement from Apple create a gamepad. OpenJoysti
 the pinned version once and checks its hash and signer.
 
 `VirtualGamepad.swift` starts it as a child process, not through Launch Services. macOS then counts the
-Accessibility permission of this app for it. `sandbox-exec` keeps it from the service that places menu bar
-icons, and its window is closed as soon as it opens, because it has no settings for either. If it fails to
-start twice, it is started without the sandbox, with its icon. After changing the pinned version, check that
-neither shows, also with no `~/Library/Application Support/OpenJoystickDriver`.
+Accessibility permission of this app for it. The same goes for Bluetooth, and with it the driver would connect
+to the controller too, show games a second gamepad and get in the way of reconnecting. So `sandbox-exec` keeps
+it from Bluetooth LE, and from the service that places menu bar icons. Its window is closed as soon as it
+opens. It has no settings for any of these. If it fails to start twice, it is started with its icon, and after
+that without the sandbox. After changing the pinned version, check that neither icon nor window shows, also
+with no `~/Library/Application Support/OpenJoystickDriver`, and that `ojd controller list` stays empty while
+the controller is connected over Bluetooth.
 
 `ojd virtual feed` prints what games ask of the motors. `RumblePlayer` turns that into the reports of
 `RumbleSignal`, which go to a Bluetooth characteristic of their own, or by cable to HID report 0x02 while the

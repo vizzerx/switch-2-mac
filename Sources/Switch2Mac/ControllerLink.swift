@@ -42,6 +42,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         static let motionCheck: TimeInterval = 3
         static let powerPoll: TimeInterval = 60
         static let commandReply: TimeInterval = 0.8
+        static let signalCheck: TimeInterval = 5
         static let pauseBetweenAttempts: TimeInterval = 1
         static let longestPause: TimeInterval = 30
         /// How long to look out for the SYNC button after another button.
@@ -70,6 +71,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
     private var lastConsoleCall = Date.distantPast
     private var deadline = Date.distantPast
     private var isAutomatic = false
+    private var idleLimit: TimeInterval?
     private var pinnedAddress: String?
     private var pinnedInput: String?
 
@@ -91,6 +93,8 @@ final class ControllerLink: NSObject, @unchecked Sendable {
     private var motionTimer: DispatchWorkItem?
     /// The newest rumble report, while Bluetooth has no room for it.
     private var waitingRumble: Data?
+    private var monitor = LinkMonitor()
+    private var signalTimer: DispatchWorkItem?
 
     /// The current step's timeout. Starting a new step replaces it.
     private var timer: DispatchWorkItem?
@@ -106,9 +110,11 @@ final class ControllerLink: NSObject, @unchecked Sendable {
 
     // MARK: Commands
 
-    /// `automatic` keeps looking for the controller until `disconnect()`.
-    func configure(address: String?, inputCharacteristic: String?, automatic: Bool) {
+    /// `automatic` keeps looking for the controller until `disconnect()`. After
+    /// `idleLimit` seconds without input the connection ends.
+    func configure(address: String?, inputCharacteristic: String?, automatic: Bool, idleLimit: TimeInterval?) {
         queue.async { [self] in
+            self.idleLimit = idleLimit
             let isStale = pinnedAddress != address && phase == .waiting
             pinnedAddress = address
             pinnedInput = inputCharacteristic
@@ -257,6 +263,7 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         timer?.cancel()
         setupTimer?.cancel()
         motionTimer?.cancel()
+        signalTimer?.cancel()
         engine.reset()
         if let peripheral {
             peripheral.delegate = nil
@@ -362,7 +369,39 @@ final class ControllerLink: NSObject, @unchecked Sendable {
         attempts = 0
         Log.info("Connected to \(peripheralName)")
         setPhase(.connected(name: peripheralName, identifier: peripheral?.identifier.uuidString.lowercased() ?? ""))
+        monitor = LinkMonitor()
+        engine.restartIdleTime()
+        checkSignal()
         beginSetup()
+    }
+
+    // MARK: Signal
+
+    private var now: Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
+
+    private func checkSignal() {
+        if let idleLimit, engine.idleTime() >= idleLimit { return endIdleSession() }
+        peripheral?.readRSSI()
+        signalTimer = schedule(Timing.signalCheck) { $0.checkSignal() }
+    }
+
+    /// Lets the controller turn off, and waits for its SYNC button as after the start.
+    private func endIdleSession() {
+        Log.info("Disconnected after \(Int(engine.idleTime() / 60)) minutes without input")
+        guard isAutomatic else {
+            stop()
+            return onEvent(.notice(tr("Disconnected because the controller was not used.")))
+        }
+        closeSession()
+        hasStreamed = false
+        // It may call its console before it turns off, which is no button press
+        lastConsoleCall = Date()
+        search()
+        onEvent(.notice(tr("Disconnected because the controller was not used. Hold SYNC to connect it again.")))
+    }
+
+    fileprivate func followSignal() {
+        if let line = monitor.received(at: now) { Log.info("Bluetooth: \(line)") }
     }
 
     // MARK: Calibration, player light and motion
@@ -607,6 +646,7 @@ extension ControllerLink: CBCentralManagerDelegate {
             return sessionFailed(error?.localizedDescription ?? tr("The controller disconnected."))
         }
         Log.info("Connection dropped: \(error?.localizedDescription ?? "no reason given")")
+        Log.info("Bluetooth before that: \(monitor.summary(at: now))")
         closeSession()
         deadline = Date(timeIntervalSinceNow: Timing.reconnect)
         onEvent(.notice(tr("Controller disconnected. Reconnecting…")))
@@ -653,6 +693,10 @@ extension ControllerLink: CBPeripheralDelegate {
         }
     }
 
+    func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: (any Error)?) {
+        if peripheral === self.peripheral, error == nil { monitor.measured(signal: RSSI.intValue) }
+    }
+
     func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
         if peripheral === self.peripheral { sendRumble() }
     }
@@ -667,9 +711,13 @@ extension ControllerLink: CBPeripheralDelegate {
                 beginStreaming()
             }
             // With motion on, this is the answer to `pollPower`
-            if motion == nil { data.withUnsafeBytes { engine.process($0) } }
+            if motion == nil {
+                followSignal()
+                data.withUnsafeBytes { engine.process($0) }
+            }
             followPower(data)
         } else if characteristic === motion {
+            followSignal()
             motionReports += 1
             if motionReports == 1 {
                 Log.info("First motion report: \(data.map { String(format: "%02x", $0) }.joined())")

@@ -58,15 +58,16 @@ private func key(_ configuration: Configuration, _ profile: Profile?, _ input: P
         let parsed = try parse("""
             {"buttons": {"TYPO": "y", "A": "é"}, "sticks": {"threshold": 5, "left": {"upp": "t"}},
              "dsu": {"enabled": "false", "port": 80},
-             "ble": {"input_char": "nope", "address": 12345, "auto_connect": 0}}
+             "ble": {"input_char": "nope", "address": 12345, "auto_connect": 0, "idle_minutes": -5},
+             "gamepad": {"background": 1}}
             """)
         let configuration = parsed.configuration
-        #expect(parsed.warnings.count == 9)
+        #expect(parsed.warnings.count == 11)
         #expect(configuration.defaultLayout.bindings == [.button(.a): .unmapped])
         #expect(configuration.defaultLayout.threshold == 0.9)
         #expect(configuration.dsu == Configuration.DSU())
         #expect(configuration.inputCharacteristic == nil && configuration.controllerAddress == nil)
-        #expect(configuration.connectsAutomatically)
+        #expect(configuration.connectsAutomatically && configuration.idleMinutes == 30 && !configuration.playsInBackground)
     }
 
     @Test(arguments: [
@@ -237,6 +238,8 @@ private func key(_ configuration: Configuration, _ profile: Profile?, _ input: P
         configuration.dsu.isEnabled = false
         configuration.controllerAddress = "abc"
         configuration.connectsAutomatically = false
+        configuration.idleMinutes = 0
+        configuration.playsInBackground = true
         configuration.sendsMotion = true
         configuration.cableMode = .keys
         configuration.bluetoothMode = .keys
@@ -261,7 +264,7 @@ private func key(_ configuration: Configuration, _ profile: Profile?, _ input: P
         #expect(loaded.profiles.map(\.followsLetters) == [false, nil])
         #expect(loaded.profiles.map { loaded.gamepad(for: $0).followsLetters } == [false, true])
         #expect(loaded.gamepad(for: loaded.profiles[0]).kind == .dualSense)
-        #expect(loaded.rumble == .light)
+        #expect(loaded.rumble == .light && loaded.idleMinutes == 0 && loaded.playsInBackground)
         #expect(loaded.gamepad(for: loaded.profiles[0]).backButtons == [.gl: .up, .gr: .gr])
         #expect(loaded.gamepad(for: loaded.profiles[1]).backButtons == [.gl: .leftStick, .gr: .rightStick])
         let shared = try Configuration.standard.importProfile(loaded.exportProfile(loaded.profiles[0]), fallbackName: "File")

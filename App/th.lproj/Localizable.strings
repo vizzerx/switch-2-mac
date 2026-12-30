@@ -314,3 +314,15 @@
 "Normal" = "ปกติ";
 "“gamepad.%@” must be a button such as “LS”, or “none”; ignoring it." = "“gamepad.%@” ต้องเป็นชื่อปุ่ม เช่น “LS” หรือ “none” จึงข้ามค่านี้";
 "“gamepad.rumble” must be “off”, “light” or “normal”; using “normal”." = "“gamepad.rumble” ต้องเป็น “off”, “light” หรือ “normal” จึงใช้ “normal”";
+"Disconnect When Not Used" = "ตัดการเชื่อมต่อเมื่อไม่ได้ใช้";
+"Disconnect when not used" = "ตัดการเชื่อมต่อเมื่อไม่ได้ใช้";
+"After %lld minutes" = "หลัง %lld นาที";
+"Never" = "ไม่ตัด";
+"Saves the controller's battery. Hold SYNC to connect it again. Only over Bluetooth." = "ช่วยประหยัดแบตจอย กดปุ่ม SYNC ค้างไว้เพื่อเชื่อมต่อใหม่ ใช้เฉพาะตอนต่อผ่าน Bluetooth";
+"Play in the Background" = "เล่นเกมที่อยู่เบื้องหลัง";
+"Play in the background" = "เล่นเกมที่อยู่เบื้องหลัง";
+"Keeps the game's profile while you use another app, and lets games built on SDL read the controller there. Open the game again after a change. Other games decide this themselves." = "ใช้โปรไฟล์ของเกมต่อแม้คุณกำลังใช้แอปอื่น และให้เกมที่ใช้ SDL รับปุ่มจากจอยได้ เปลี่ยนแล้วให้เปิดเกมใหม่ ส่วนเกมอื่นขึ้นอยู่กับตัวเกมเอง";
+"Disconnected because the controller was not used." = "ตัดการเชื่อมต่อแล้วเพราะไม่ได้ใช้จอย";
+"Disconnected because the controller was not used. Hold SYNC to connect it again." = "ตัดการเชื่อมต่อแล้วเพราะไม่ได้ใช้จอย กดปุ่ม SYNC ค้างไว้เพื่อเชื่อมต่อใหม่";
+"“ble.idle_minutes” must be a number from 0 to 1440; using 30." = "“ble.idle_minutes” ต้องเป็นตัวเลข 0 ถึง 1440 จึงใช้ 30";
+"“gamepad.background” must be true or false; using false." = "“gamepad.background” ต้องเป็น true หรือ false จึงใช้ false";

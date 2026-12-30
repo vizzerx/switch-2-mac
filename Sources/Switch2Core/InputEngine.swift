@@ -32,6 +32,9 @@ public final class InputEngine: Sendable {
         var stillness = StillnessCalibrator()
         var shortcut = Shortcut()
         var gamepad: Gamepad?
+        /// When the player last did something, and where the sticks were then.
+        var activity = ProcessInfo.processInfo.systemUptime
+        var restingAxes = StickAxes()
     }
 
     public typealias Gamepad = @Sendable (InputMask, StickAxes) -> Void
@@ -47,6 +50,9 @@ public final class InputEngine: Sendable {
         /// Tells a timer that the press it was started for is over.
         var generation = 0
     }
+
+    /// How far a stick has to move to count as used. One at rest wanders a little.
+    private static let idleWander: Float = 0.1
 
     private let state: OSAllocatedUnfairLock<State>
     private let output: any KeyOutput
@@ -68,9 +74,11 @@ public final class InputEngine: Sendable {
     public var snapshot: Snapshot { state.withLockUnchecked { $0.snapshot } }
 
     /// Handles one report. Anything too short to be one is ignored.
-    public func process(_ bytes: UnsafeRawBufferPointer) {
+    public func process(
+        _ bytes: UnsafeRawBufferPointer, at now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) {
         guard let report = InputReport(bytes) else { return }
-        handle(report) { _ in }
+        handle(report, at: now) { _ in }
     }
 
     /// Handles one report of the motion characteristic, which has the buttons
@@ -81,7 +89,7 @@ public final class InputEngine: Sendable {
     ) -> Bool {
         guard let report = InputReport(motionReport: bytes) else { return false }
         var hasMotion = false
-        handle(report) { state in
+        handle(report, at: now) { state in
             guard let motion = Motion(bytes, bias: state.gyroBias) else { return }
             state.motion = state.stillness.correct(motion, at: now)
             state.motionTime = now
@@ -91,13 +99,28 @@ public final class InputEngine: Sendable {
         return hasMotion
     }
 
-    private func handle(_ report: InputReport, update: (inout State) -> Void) {
+    /// Seconds since a button changed or a stick moved. A button that something
+    /// lies on does not count.
+    public func idleTime(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval {
+        state.withLockUnchecked { now - $0.activity }
+    }
+
+    /// Counts from now on, for a new connection.
+    public func restartIdleTime(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        state.withLockUnchecked { $0.activity = now }
+    }
+
+    private func handle(_ report: InputReport, at now: TimeInterval, update: (inout State) -> Void) {
         let (axes, motion, motionTime, gamepad) = state.withLockUnchecked { state in
             update(&state)
             let axes = state.calibration.axes(report)
             let active = Self.activeInputs(
                 report.buttons, axes, previous: state.snapshot.active, threshold: state.layout.threshold
             )
+            if active != state.snapshot.active || axes.differ(from: state.restingAxes, by: Self.idleWander) {
+                state.activity = now
+                state.restingAxes = axes
+            }
             state.snapshot.active = active
             state.snapshot.axes = axes
             state.snapshot.reportCount += 1
@@ -286,5 +309,12 @@ public final class InputEngine: Sendable {
         add(values.0, 0); add(values.1, 1); add(values.2, 2); add(values.3, 3)
         add(values.4, 4); add(values.5, 5); add(values.6, 6); add(values.7, 7)
         return InputMask(bits: bits)
+    }
+}
+
+private extension StickAxes {
+    func differ(from other: StickAxes, by distance: Float) -> Bool {
+        abs(leftX - other.leftX) > distance || abs(leftY - other.leftY) > distance
+            || abs(rightX - other.rightX) > distance || abs(rightY - other.rightY) > distance
     }
 }

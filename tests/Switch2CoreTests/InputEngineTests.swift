@@ -253,3 +253,21 @@ import Testing
         #expect(shiftEvent.flags.contains(.maskShift))
     }
 }
+
+@Suite struct IdleTests {
+    private let engine = InputEngine(layout: Configuration.standard.defaultLayout.resolved(), output: RecordingOutput())
+
+    @Test func onlyUseEndsTheIdleTime() {
+        engine.restartIdleTime(at: 100)
+        engine.process(report(), at: 110)
+        engine.process(report(lx: 2060, ry: 2030), at: 120)
+        #expect(engine.idleTime(at: 130) == 30, "a stick at rest wanders")
+        engine.process(report(.a), at: 140)
+        #expect(engine.idleTime(at: 140) == 0)
+        engine.process(report(.a), at: 150)
+        #expect(engine.idleTime(at: 150) == 10, "something lies on the button")
+        engine.process(report(), at: 160)
+        engine.process(report(lx: 2700), at: 170)
+        #expect(engine.idleTime(at: 171) == 1)
+    }
+}

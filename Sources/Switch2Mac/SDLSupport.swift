@@ -1,19 +1,32 @@
 import Foundation
 import Switch2Core
 
-/// Hands the button names to games built on SDL, which read them from the
-/// environment. macOS passes it on to apps opened afterwards, until logout.
+/// Settings for games built on SDL, which read them from the environment.
+/// macOS passes it on to apps opened afterwards, until logout.
 enum SDLSupport {
-    private static let variable = "SDL_GAMECONTROLLERCONFIG"
+    enum Setting: String {
+        case buttonNames = "SDL_GAMECONTROLLERCONFIG"
+        /// Reads controllers while another app is in front.
+        case background = "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS"
+
+        fileprivate var value: String {
+            switch self {
+            case .buttonNames: USBController.sdlMapping
+            case .background: "1"
+            }
+        }
+    }
+
     private static let queue = DispatchQueue(label: "sdl-support", qos: .utility)
 
-    static func set(_ enabled: Bool) {
+    static func set(_ setting: Setting, _ enabled: Bool) {
+        let (variable, value) = (setting.rawValue, setting.value)
         queue.async {
             let current = launchctl(["getenv", variable]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let isOurs = current == USBController.sdlMapping
+            let isOurs = current == value
             if enabled, current.isEmpty {
-                _ = launchctl(["setenv", variable, USBController.sdlMapping])
-                Log.info("SDL: button names set for apps opened from now on")
+                _ = launchctl(["setenv", variable, value])
+                Log.info("SDL: \(setting) set for apps opened from now on")
             } else if enabled, !isOurs {
                 Log.info("SDL: \(variable) is already in use and stays as it is")
             } else if !enabled, isOurs {

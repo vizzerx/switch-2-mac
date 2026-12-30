@@ -79,6 +79,9 @@ public struct Configuration: Equatable, Sendable {
     public var controllerAddress: String?
     /// Whether to wait for the controller all the time instead of on request.
     public var connectsAutomatically = true
+    /// Minutes without input after which Bluetooth disconnects, so the controller turns off. 0 for never.
+    public var idleMinutes = 30
+    public static let idleRange = 0...1440
     /// Whether DSU clients get the gyroscope and accelerometer.
     public var sendsMotion = false
     /// For the default layout and every profile without a choice of its own.
@@ -87,6 +90,8 @@ public struct Configuration: Equatable, Sendable {
     public var bluetoothMode = OutputMode.controller
     public var gamepad = Gamepad()
     public var rumble = RumbleStrength.normal
+    /// Whether games go on with the controller while another app is in front.
+    public var playsInBackground = false
 
     public func outputMode(for profile: Profile?, byCable: Bool) -> OutputMode {
         profile?.outputMode ?? (byCable ? cableMode : bluetoothMode)
@@ -245,6 +250,13 @@ extension Configuration {
                 warnings.append(tr("“ble.auto_connect” must be true or false; using true."))
             }
         }
+        if let value = ble["idle_minutes"] {
+            if let minutes = number(value), idleRange.contains(Int(minutes)) {
+                result.configuration.idleMinutes = Int(minutes)
+            } else {
+                warnings.append(tr("“ble.idle_minutes” must be a number from 0 to 1440; using 30."))
+            }
+        }
 
         result.configuration.cableMode = try outputMode("usb", in: json, &warnings) ?? .controller
         // Files from before there was a choice pressed keys. Keep that for those who set some up.
@@ -266,6 +278,13 @@ extension Configuration {
                 result.configuration.rumble = strength
             } else {
                 warnings.append(tr("“gamepad.rumble” must be “off”, “light” or “normal”; using “normal”."))
+            }
+        }
+        if let value = gamepad["background"] {
+            if let plays = boolean(value) {
+                result.configuration.playsInBackground = plays
+            } else {
+                warnings.append(tr("“gamepad.background” must be true or false; using false."))
             }
         }
 
@@ -471,6 +490,7 @@ extension Configuration {
         ble["input_char"] = inputCharacteristic ?? NSNull()
         ble["address"] = controllerAddress ?? NSNull()
         ble["auto_connect"] = connectsAutomatically
+        ble["idle_minutes"] = idleMinutes
         ble["mode"] = bluetoothMode.rawValue
         json["ble"] = ble
 
@@ -482,6 +502,7 @@ extension Configuration {
         gamepadJSON["type"] = gamepad.kind.rawValue
         gamepadJSON["follow_letters"] = gamepad.followsLetters
         gamepadJSON["rumble"] = rumble.rawValue
+        gamepadJSON["background"] = playsInBackground
         for button in Gamepad.backButtons { gamepadJSON[button.rawValue.lowercased()] = nil }
         gamepadJSON.merge(Self.json(for: gamepad.backButtons)) { $1 }
         json["gamepad"] = gamepadJSON

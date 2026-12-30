@@ -74,6 +74,9 @@ never appears in the Bluetooth settings of macOS.
 The app waits for the controller whenever it is open, so it also picks up one you are pairing with
 something else. Choose **Stop Waiting** in the menu first, or turn off **Connect automatically**.
 
+A controller that is not used for 30 minutes is disconnected, which saves its battery. The **Controller** page
+has other times, and **Never**.
+
 ### As a game controller over Bluetooth
 
 Games see a gamepad with fully analog sticks as soon as the controller is connected. Connect it before you
@@ -91,6 +94,10 @@ C does not reach the game.
 
 The controller rumbles when a game asks for it, also by cable. The strength, and a button to test it, are on the
 **Controller** page.
+
+To play on one display while someone works on another, turn on **Play in the background** on the same page and
+open the game again. The game keeps its profile then, and games built on SDL read the controller behind other
+windows. Those that use Apple's game controller support decide this themselves, and many ignore it there.
 
 If games stop seeing any controller, quit CrossOver and restart the Mac. macOS can get stuck when a gamepad
 disappears while CrossOver is open, so quit CrossOver before you plug in a cable or quit this app.
@@ -139,7 +146,7 @@ older build. Choose **Allow…** in the setup assistant to replace it.
 
 `~/Library/Application Support/Switch 2 Mac/mappings.json`. On first launch it is copied from Switch2
 Bridge if that has one. The format is the same, plus `profile_order`,
-`ble.auto_connect`, `dsu.motion`, `usb.mode` and `ble.mode` (`controller` or `keys`; `usb.mode` in a profile
+`ble.auto_connect`, `ble.idle_minutes` (0 for never), `gamepad.background`, `dsu.motion`, `usb.mode` and `ble.mode` (`controller` or `keys`; `usb.mode` in a profile
 counts for both), `gamepad.type` (`xbox`, `xbox-apple` or `dualsense`), `gamepad.follow_letters`, `gamepad.gl` and
 `gamepad.gr` (a button name or `none`; these three also in a profile), `gamepad.rumble` (`off`, `light` or `normal`) and
 `shortcuts.next_profile` (a button name, or `null` for off).

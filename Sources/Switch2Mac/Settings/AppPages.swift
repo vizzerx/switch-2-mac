@@ -11,6 +11,8 @@ struct ControllerPage: SettingsContent {
             ConnectionRow(model: model).indexed(tr("Connection"), tags: ["connect", "disconnect", "status"])
             AutomaticConnectionRow(model: model)
                 .indexed(tr("Connect Automatically"), tags: ["reconnect", "startup", "launch"])
+            IdleRow(model: model)
+                .indexed(tr("Disconnect When Not Used"), tags: ["idle", "sleep", "battery", "timer", "turn off"])
             PinRow(model: model).indexed(tr("Only Use This Controller"), tags: ["pin", "address"])
         }
         SettingsSection(tr("Game Controller"), footer: tr("For profiles in which games see a game controller. Games show the button names of this type. Xbox works with most games.")) {
@@ -18,6 +20,8 @@ struct ControllerPage: SettingsContent {
                 .indexed(tr("Game Controller Type"), tags: ["xbox", "dualsense", "playstation", "gamepad"])
             RumbleRow(model: model)
                 .indexed(tr("Rumble"), tags: ["vibration", "haptics", "motor", "force feedback"])
+            BackgroundRow(model: model)
+                .indexed(tr("Play in the Background"), tags: ["background", "focus", "second screen", "display"])
             GamepadStatusRow(model: model)
         }
         SettingsSection(tr("Input Test"), footer: tr("Keys are not sent while this window is in front, so you can try the controller here.")) {
@@ -88,6 +92,41 @@ private struct AutomaticConnectionRow: View {
         }) {
             Text(tr("Connect automatically"))
             Text(tr("Waits for the controller while the app is open. Disconnect stops it until you connect again."))
+        }
+    }
+}
+
+private struct IdleRow: View {
+    let model: AppModel
+
+    var body: some View {
+        Picker(selection: Binding { model.configuration.idleMinutes } set: { new in
+            model.update { $0.idleMinutes = new }
+        }) {
+            ForEach(choices, id: \.self) { Text(tr("After \($0) minutes")).tag($0) }
+            Divider()
+            Text(tr("Never")).tag(0)
+        } label: {
+            Text(tr("Disconnect when not used"))
+            Text(tr("Saves the controller's battery. Hold SYNC to connect it again. Only over Bluetooth."))
+        }
+    }
+
+    /// With the one from the settings file, if it is another.
+    private var choices: [Int] {
+        Set([5, 10, 15, 30, 60, model.configuration.idleMinutes]).subtracting([0]).sorted()
+    }
+}
+
+private struct BackgroundRow: View {
+    let model: AppModel
+
+    var body: some View {
+        Toggle(isOn: Binding { model.configuration.playsInBackground } set: { new in
+            model.update { $0.playsInBackground = new }
+        }) {
+            Text(tr("Play in the background"))
+            Text(tr("Keeps the game's profile while you use another app, and lets games built on SDL read the controller there. Open the game again after a change. Other games decide this themselves."))
         }
     }
 }

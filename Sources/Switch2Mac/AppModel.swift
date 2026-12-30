@@ -55,6 +55,7 @@ final class AppModel {
     /// The settings the engine sends to the gamepad with, or nil while it does not.
     @ObservationIgnored private var fedGamepad: Gamepad?
     @ObservationIgnored private var hasSDLNames: Bool?
+    @ObservationIgnored private var hasSDLBackground = false
     @ObservationIgnored private var isOwnWindowInFront = false
     @ObservationIgnored private var store: ConfigurationStore
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
@@ -62,6 +63,9 @@ final class AppModel {
     /// One warning per discharge, not one each time the level flickers.
     @ObservationIgnored private var hasWarnedOfLowBattery = false
     @ObservationIgnored private var frontmostIdentifiers: [String] = []
+    @ObservationIgnored private var frontmostApp: NSRunningApplication?
+    /// The app the active profile was chosen for.
+    @ObservationIgnored private var profileApp: NSRunningApplication?
 
     nonisolated static let supportFolder = URL.applicationSupportDirectory.appending(path: AppInfo.name)
     private static let legacyFile = URL.applicationSupportDirectory
@@ -132,7 +136,8 @@ final class AppModel {
         link.configure(
             address: configuration.controllerAddress,
             inputCharacteristic: configuration.inputCharacteristic,
-            automatic: configuration.connectsAutomatically
+            automatic: configuration.connectsAutomatically,
+            idleLimit: configuration.idleMinutes > 0 ? Double(configuration.idleMinutes) * 60 : nil
         )
         link.setMotion(configuration.sendsMotion && configuration.dsu.isEnabled)
     }
@@ -222,7 +227,8 @@ final class AppModel {
         engine.releaseAllKeys()
         engine.setGamepad(nil)
         gamepad.stopAndWait()
-        SDLSupport.set(false)
+        SDLSupport.set(.buttonNames, false)
+        SDLSupport.set(.background, false)
         SDLSupport.finish()
         dsu.stop()
         if pendingSave != nil { saveNow() }
@@ -277,8 +283,11 @@ final class AppModel {
         suspendKeys()
         configureShortcut()
         let needsNames = configuration.uses(.controller, byCable: true)
-        if hasSDLNames != needsNames { SDLSupport.set(needsNames) }
+        if hasSDLNames != needsNames { SDLSupport.set(.buttonNames, needsNames) }
         hasSDLNames = needsNames
+        let inBackground = configuration.playsInBackground
+        if hasSDLBackground != inBackground { SDLSupport.set(.background, inBackground) }
+        hasSDLBackground = inBackground
     }
 
     private func suspendKeys() {
@@ -512,11 +521,28 @@ final class AppModel {
         isOwnWindowInFront = isSelf
         guard !isSelf else { return suspendKeys() }
         frontmostIdentifiers = app.profileIdentifiers
+        frontmostApp = app
         applyProfile()
     }
 
+    /// The profile of a game that goes on behind the app in front. Only one with
+    /// a game controller, because keys would go to the app in front.
+    private var backgroundProfile: Profile? {
+        guard configuration.playsInBackground, configuration.mode == .automatic,
+              let profile = activeProfile, let profileApp, !profileApp.isTerminated,
+              configuration.profile(forApp: profileApp.profileIdentifiers)?.id == profile.id,
+              configuration.outputMode(for: profile, byCable: isWired) == .controller
+        else { return nil }
+        return profile
+    }
+
     private func applyProfile() {
-        let profile = configuration.profile(forApp: frontmostIdentifiers)
+        var profile = configuration.profile(forApp: frontmostIdentifiers)
+        if profile != nil {
+            profileApp = frontmostApp
+        } else if let old = backgroundProfile {
+            profile = old
+        }
         if profile?.id != activeProfileID {
             activeProfileID = profile?.id
             Log.info("Profile: \(profile?.name ?? Configuration.defaultLayoutName) (in front: \(frontmostIdentifiers.joined(separator: " / ")))")

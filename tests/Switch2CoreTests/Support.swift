@@ -43,6 +43,7 @@ extension InputEngine {
         bytes.withUnsafeBytes { processMotion($0, at: time) }
     }
     func process(_ bytes: [UInt8]) { bytes.withUnsafeBytes { process($0) } }
+    func process(_ bytes: [UInt8], at time: Double) { bytes.withUnsafeBytes { process($0, at: time) } }
 }
 
 func parse(_ json: String) throws -> ParsedConfiguration {

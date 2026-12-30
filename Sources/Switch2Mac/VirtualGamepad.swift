@@ -25,6 +25,15 @@ final class VirtualGamepad: @unchecked Sendable {
         let errorDescription: String?
     }
 
+    /// Services of macOS that the driver has no setting to stay away from. It carries on without them.
+    private enum Limit: String, CaseIterable {
+        /// It would connect to the controller as well: a second gamepad for games, and after
+        /// a lost connection it gets in the way of the controller finding this app again.
+        case bluetooth = "com.apple.server.bluetooth.le.att.xpc"
+        /// Places menu bar icons.
+        case icon = "com.apple.controlcenter.statusitems"
+    }
+
     private let onState: @Sendable (State) -> Void
     private let onRumble: @Sendable (Rumble) -> Void
     /// Starts and stops things, which takes seconds. Never waited for on the main thread but to quit.
@@ -34,8 +43,8 @@ final class VirtualGamepad: @unchecked Sendable {
     private var kind: Gamepad.Kind?
     private var state = State.off
     private var driver: Process?
-    /// Off after a failure, in case the sandbox is what the driver fails on.
-    private var hidesIcon = true
+    /// Fewer after failures, in case one of them is what the driver fails on.
+    private var limits = Limit.allCases
     private var feed: Process?
     private var feedKind: Gamepad.Kind?
     private var feedStart = Date.distantPast
@@ -149,7 +158,7 @@ final class VirtualGamepad: @unchecked Sendable {
         guard failures <= 3 else { return publish(.failed(reason)) }
         publish(.starting)
         // From a clean start
-        if failures > 1, driver != nil { hidesIcon = false }
+        if failures > 1, driver != nil { limits = failures == 2 ? [.bluetooth] : [] }
         stopDriver()
         queue.asyncAfter(deadline: .now() + Double(failures)) { [self] in
             if feed == nil, kind != nil { settle() }
@@ -203,19 +212,15 @@ final class VirtualGamepad: @unchecked Sendable {
 
     /// Starts the driver without its menu bar icon and window, which would look like a second app.
     ///
-    /// It has no setting for that. macOS places menu bar icons through one service, which the
-    /// driver cannot reach here, and it carries on without. The window opens at every start
-    /// that is not a login, so it is hidden and closed at once.
+    /// The window opens at every start that is not a login, so it is hidden and closed at once.
     private func launchDriver() throws {
         Self.prepareSettings()
         let executable = Self.bundled.appending(path: "Contents/MacOS/OpenJoystickDriver")
         let process = Process()
-        if hidesIcon {
+        if !limits.isEmpty {
+            let names = limits.map { "(global-name \"\($0.rawValue)\")" }.joined()
             process.executableURL = URL(filePath: "/usr/bin/sandbox-exec")
-            process.arguments = ["-p", """
-                (version 1)(allow default)\
-                (deny mach-lookup (global-name "com.apple.controlcenter.statusitems"))
-                """, executable.path]
+            process.arguments = ["-p", "(version 1)(allow default)(deny mach-lookup \(names))", executable.path]
         } else {
             process.executableURL = executable
         }
@@ -225,6 +230,7 @@ final class VirtualGamepad: @unchecked Sendable {
         process.standardError = FileHandle.nullDevice
         try process.run()
         driver = process
+        Log.info("Gamepad: driver started without \(limits.map { "\($0)" })")
         DispatchQueue.global(qos: .userInitiated).async { Self.closeWindow(of: process) }
     }
 
