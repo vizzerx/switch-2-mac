@@ -33,10 +33,13 @@ support the keyboard. You choose for each game.
 - **A profile per game,** with its own keys, A/B/X/Y order and choice of gamepad or keyboard. It takes over
   while the game is in front.
 - **Switch profiles from the controller** by holding a button, even in a full-screen game.
+- **Play in the background,** on one display while someone works on another. Depends on the game, see
+  [below](#as-a-game-controller-over-bluetooth).
 - **Any keyboard layout.** Keys are sent by position, so Thai, French or any other layout can be active.
 - **Analog sticks for emulators** such as Dolphin and Cemu, through a DSU (cemuhook) server.
 - **Motion for emulators.** Experimental, off by default.
 - **Battery level** in the menu, with a warning when it runs low.
+- **Disconnects when you forget it,** after 30 minutes without use over Bluetooth, or a time you choose.
 - **Input test** that lights up each button you press.
 - **Profiles as files**, to share the keys of a game.
 - **English and Thai**, with updates that show what is new before you install them.
@@ -138,6 +141,10 @@ not enough. Quit Switch2 Bridge if it is running, since both apps want the contr
 **It is connected, but no keys arrive.** Bring the game to the front: keys are not sent while the settings
 are. If System Settings already shows the app as allowed under Accessibility, that entry may belong to an
 older build. Choose **Allow…** in the setup assistant to replace it.
+
+**It lags or drops out over Bluetooth.** Move closer, and keep USB 3 hubs and drives away from the Mac and
+the controller, since they can disturb Bluetooth. A USB-C cable avoids the problem. The log notes a weak signal
+and gaps in the input.
 
 **Something else.** [Open an issue](https://github.com/vizzerx/switch-2-mac/issues) and attach the log from
 `~/Library/Logs/Switch 2 Mac/`. It names the apps you had in front, so look through it first.
